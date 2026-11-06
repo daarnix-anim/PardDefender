@@ -54,7 +54,7 @@
         layersFilter: "all",
         layersGroup: "none",
         // Состояние сессии
-        version: "2.3.4",
+        version: "2.4.0",
         confirmCleanupUntil: 0,
         confirmAdoptUntil: 0,
         confirmRedistUntil: 0,
@@ -80,6 +80,10 @@
         fonts: [],
         fontsStatus: null,
         fontsBusy: false,
+        /* Шрифты больше не приходят с каждым аудитом: их запрашивает
+         * клиент по своему расписанию — см. maybeScanFonts. */
+        fontsNeedScan: false,
+        lastFontScanAt: 0,
         fontsAutoSync: false,
         fontsCleanUnused: false,
         fontScanSeq: 0
@@ -659,13 +663,49 @@
             metadataDir() + "/assets.tsv", lines.join("\n") + "\n");
     }
 
+    /*
+     * 3D копируется, но проект на копию не переводится.
+     *
+     * After Effects отказывается подменять источник таким элементам, а Cineware
+     * на .c4d показывает ещё и собственное модальное окно — то есть попытка не
+     * просто бесполезна, она останавливает работу. Файл при этом защищён:
+     * проверенная копия лежит в 01_assets/{branch}/3D и записана в манифест,
+     * просто проект остаётся на оригинале.
+     *
+     * Правило 1 не нарушается: оригинал никто не трогает — ни тогда, ни теперь.
+     * Остаток не уходит в Корзину даже в режиме раскладки старого проекта,
+     * потому что элемент не попадает в settled.
+     */
+    function relinkSkippedReason(task) {
+        if (task && task.category === "model") return "RELINK_3D_SKIPPED";
+        return "";
+    }
+
     function commitRelink(tasks, results, callback) {
-        var entries = [], i, r, task, byKey = taskMap(tasks);
+        var entries = [], skipped = [], i, r, task, reason, byKey = taskMap(tasks);
         for (i = 0; i < results.length; i++) {
             r = results[i];
             if (!r.ok || !r.destPath) continue;
             task = resultTask(byKey, r);
             if (!task) continue;
+            reason = relinkSkippedReason(task);
+            if (reason) {
+                /* Запись класса permanent: isDue больше не вернёт «можно
+                 * пробовать», и проход не будет перехэшировать этот файл каждые
+                 * три минуты. Кнопка повтора в панели всё перебивает. */
+                PardIssues.record({
+                    key: task.key,
+                    id: task.id,
+                    name: task.name,
+                    path: task.sourcePath,
+                    code: reason,
+                    destPath: r.destPath,
+                    sourceSize: task.size,
+                    copied: true
+                });
+                skipped.push(task);
+                continue;
+            }
             entries.push({
                 key: task.key,
                 id: task.id,
@@ -675,6 +715,12 @@
                 isSequence: task.isSequence === true
             });
         }
+        if (skipped.length) {
+            PardIssues.save();
+            log("3D защищено копией без перелинковки: " + skipped.length +
+                " (проект остался на оригинале)", "neutral");
+        }
+
         if (!entries.length) { callback({ relinked: 0, failures: [] }, "", entries); return; }
 
         var planPath = tempRoot() + "/relink-plan.json";
@@ -766,6 +812,40 @@
      * bytes, the next pass deduplicates instead of re-copying, so the retry
      * costs nothing but the relink itself.
      */
+    /*
+     * Хост не ответил или упал с исключением.
+     *
+     * Без этой записи элемент оставался БЕЗ истории, а isDue на элемент без
+     * истории отвечает «можно пробовать». Следующий проход собирал ту же
+     * задачу, копия уже лежала на месте, хост снова звал item.replace на том
+     * же файле — и снова падал. Расписание повторов не включалось никогда,
+     * потому что включать его было нечему: получался бесконечный цикл, а если
+     * After Effects показывал модальное окно, он ещё и не давал работать.
+     *
+     * Автоматический режим при этом НЕ ставится на паузу: отказ на одном
+     * элементе не причина перестать защищать остальные.
+     */
+    function absorbRelinkHostError(tasks, entries, error) {
+        var byKey = taskMap(tasks), i, task, key;
+        for (i = 0; i < entries.length; i++) {
+            key = entries[i].key;
+            task = byKey[key] || null;
+            PardIssues.record({
+                key: key,
+                id: entries[i].id,
+                name: task ? task.name : String(entries[i].id),
+                path: task ? task.sourcePath : "",
+                code: "HOST_ERROR",
+                detail: error,
+                destPath: entries[i].destPath || (task ? task.destPath : ""),
+                sourceSize: task ? task.size : 0,
+                copied: true
+            });
+        }
+        PardStats.add({ errorsTotal: entries.length || 1 });
+        PardIssues.save();
+    }
+
     function absorbRelinkResult(tasks, commit, entries) {
         var failed = {}, i, failure, task, key, byKey = taskMap(tasks);
         var settled = [];
@@ -990,7 +1070,7 @@
                     var settled = [];
                     if (error) {
                         log("Перелинковка: " + error, "bad");
-                        PardStats.add({ errorsTotal: 1 });
+                        absorbRelinkHostError(tasks, entries, error);
                     } else {
                         settled = absorbRelinkResult(tasks, commit, entries);
                         if (commit.relinked) {
@@ -1441,7 +1521,7 @@
                     var settled = [];
                     if (error) {
                         log("Перелинковка: " + error, "bad");
-                        PardStats.add({ errorsTotal: 1 });
+                        absorbRelinkHostError(tasks, entries, error);
                     } else {
                         settled = absorbRelinkResult(tasks, commit, entries);
                     }
@@ -2010,16 +2090,9 @@
             state.report = report;
             state.settings = report.settings || state.settings;
             state.workspace = report.workspace;
-            if (report.fonts) {
-                var prevF = JSON.stringify(state.fonts || []);
-                var nextF = JSON.stringify(report.fonts || []);
-                if (prevF !== nextF) {
-                    state.fonts = report.fonts;
-                    invalidate("fonts");
-                    invalidate("tabs");
-                }
-            }
-            if (state.fontsAutoSync && report.ok && report.projectSaved && !report.workspaceIssue) {
+            maybeScanFonts(report);
+            if (state.fontsAutoSync && report.ok && report.projectSaved &&
+                    !report.workspaceIssue && !state.fontsBusy && !state.fontsNeedScan) {
                 saveFontsNow(true);
             }
             if (report.workspace && !report.workspaceIssue && report.projectPath) {
@@ -2088,6 +2161,8 @@
         state.fonts = [];
         state.fontsStatus = null;
         state.fontsBusy = false;
+        state.fontsNeedScan = true;
+        state.lastFontScanAt = 0;
         state.fontScanSeq++;
         if (state.duplicates) {
             state.duplicates.result = null;
@@ -4054,8 +4129,36 @@
         }
     }
 
+    /* Реже, чем аудит: состав шрифтов меняется только когда правят текст. */
+    var FONT_SCAN_INTERVAL_MS = 600000;
+
+    /*
+     * Шрифты собираются НЕ на каждом аудите.
+     *
+     * host.audit раньше отдавал report.fonts, а чтобы его собрать, обходил все
+     * слои всех композиций и читал Source Text со всеми ключами — каждые три
+     * минуты по умолчанию, независимо от того, открыта ли вкладка шрифтов.
+     *
+     * Теперь сбор запрашивает клиент: сразу после смены проекта, по кнопке
+     * обновления и — если включено автосохранение или вкладка открыта — не чаще
+     * раза в десять минут.
+     */
+    function maybeScanFonts(report) {
+        if (!report || !report.ok || !report.projectSaved || report.workspaceIssue) return;
+        if (state.fontsBusy) return;
+        var aged = (Date.now() - state.lastFontScanAt) >= FONT_SCAN_INTERVAL_MS;
+        var wanted = state.fontsNeedScan ||
+            ((state.fontsAutoSync || state.tab === "fonts") && aged);
+        if (!wanted) return;
+        refreshFonts();
+    }
+
     function refreshFonts() {
         if (state.fontsBusy) return;
+        /* Отмечаем до запроса, а не после: иначе неудавшийся сбор
+         * будет повторяться на каждом аудите. */
+        state.fontsNeedScan = false;
+        state.lastFontScanAt = Date.now();
         var scanSeq = ++state.fontScanSeq;
         var projectPath = state.projectPath;
         state.fontsBusy = true;
@@ -4602,7 +4705,10 @@
                 enrichAudioWithPremiereLinks: enrichAudioWithPremiereLinks,
                 buildCopyTasks: buildCopyTasks,
                 checkAndSortUnusedFiles: checkAndSortUnusedFiles,
-                allUnusedItems: allUnusedItems
+                allUnusedItems: allUnusedItems,
+                /* Чтобы набор мог прогнать несколько проходов аудита подряд и
+                 * проверить, что на каждом из них делается, а что нет. */
+                tick: tick
             };
         });
     }

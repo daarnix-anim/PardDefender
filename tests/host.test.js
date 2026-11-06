@@ -1871,6 +1871,70 @@ group("Приоритет аудио Premiere: классификация, ка�
     check("эффект внутри sound/sfx НЕ помечен misplaced", itemHit.misplaced, false);
 })();
 
+/*
+ * Размещение аудио не щупает диск на каждый элемент.
+ *
+ * Раньше на каждый аудиоэлемент создавалось до восьми объектов File и каждому
+ * задавался вопрос .exists — чтобы понять, не лежит ли файл уже в одной из
+ * аудиопапок. На проекте с двумя сотнями аудиофайлов это тысяча шестьсот
+ * обращений к файловой системе, на каждом аудите, каждые три минуты, причём
+ * рабочая папка обычно лежит на облачном диске.
+ *
+ * Проверяется не время, а число обращений: требование — спросить состав папок
+ * один раз за проход, а не на каждый элемент.
+ */
+group("Размещение аудио спрашивает папки один раз за проход");
+(function () {
+    var s = buildProject();
+    var Folder = s.env.sandbox.Folder;
+
+    /* Файл Premiere на диске: именно его ищет карта. */
+    mock.registerFile("D:/Projects/2026/Soul/03_audio/voice/found_me.wav", 5000);
+
+    var count = 24, i;
+    for (i = 0; i < count; i++) {
+        addFootage(s, "speech_" + i + ".wav",
+            "E:/Downloads/speech_" + i + ".wav", [s.intro]);
+    }
+    /* И один, для которого копия на диске уже есть. */
+    addFootage(s, "found_me.wav", "E:/External/found_me.wav", [s.intro]);
+
+    var realGetFiles = Folder.prototype.getFiles, listings = 0;
+    Folder.prototype.getFiles = function () {
+        listings++;
+        return realGetFiles.apply(this, arguments);
+    };
+    var r;
+    try { r = auditOf(s); }
+    finally { Folder.prototype.getFiles = realGetFiles; }
+
+    check("все аудиоэлементы в отчёте", r.items.length >= count + 1, true);
+    check("найденный на диске файл направлен в его папку",
+        itemNamed(r, "found_me.wav").destRel, "03_audio/voice");
+    check("остальные разложены по смыслу имени",
+        itemNamed(r, "speech_0.wav").destRel, "03_audio/voice");
+
+    /*
+     * Восемь папок-кандидатов, то есть не больше восьми обращений за весь
+     * проход. Старый код дал бы восемь на КАЖДЫЙ из двадцати пяти элементов.
+     */
+    check("папки перечислены не больше восьми раз", listings <= 8, true);
+    check("и это заметно меньше, чем по разу на элемент", listings < count, true);
+
+    /* Проект без аудио вообще не должен платить за эти обращения. */
+    var silent = buildProject();
+    addFootage(silent, "clip.mp4", "E:/Downloads/clip.mp4", [silent.intro]);
+    var silentFolder = silent.env.sandbox.Folder;
+    var realSilent = silentFolder.prototype.getFiles, silentListings = 0;
+    silentFolder.prototype.getFiles = function () {
+        silentListings++;
+        return realSilent.apply(this, arguments);
+    };
+    try { auditOf(silent); }
+    finally { silentFolder.prototype.getFiles = realSilent; }
+    check("без аудио папки не перечисляются вовсе", silentListings, 0);
+})();
+
 group("Сбор шрифтов проекта (collectProjectFonts и scanFonts)");
 (function () {
     var env = mock.loadHost("D:/Projects/2026/Soul/04_edit/Soul.aep");
@@ -1906,6 +1970,22 @@ group("Сбор шрифтов проекта (collectProjectFonts и scanFonts)
 
     var fileRes = host.scanFontsToFile();
     check("scanFontsToFile возвращает OK| путь", fileRes.indexOf("OK|") === 0, true);
+
+    /*
+     * Аудит шрифты НЕ собирает. Сбор обходит все слои всех композиций и читает
+     * Source Text со всеми ключами, а аудит идёт по таймеру каждые три минуты —
+     * независимо от того, открыта ли вкладка шрифтов. Состав шрифтов меняется
+     * только когда правят текст, так что его запрашивает клиент.
+     */
+    var auditReport = host.audit();
+    check("аудит успешен", auditReport.ok, true);
+    check("аудит не несёт поле fonts", auditReport.fonts === undefined, true);
+
+    var layersTouched = 0;
+    var realLayer = comp.layer;
+    comp.layer = function (i) { layersTouched++; return realLayer.call(comp, i); };
+    try { host.audit(); } finally { comp.layer = realLayer; }
+    check("аудит вообще не трогает слои ради шрифтов", layersTouched, 0);
 })();
 
 /* ------------------------------------------------------------ сложность */

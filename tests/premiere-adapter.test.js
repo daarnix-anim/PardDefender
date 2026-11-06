@@ -74,7 +74,7 @@ group("Метаданные хоста и флаги возможностей");
     check("адаптер - uxp", desc.adapter, "uxp");
     check("минимальная версия - 25.6", desc.minHostVersion, "25.6");
     check("манифест - версия 5", desc.manifestVersion, 5);
-    check("pluginVersion плагина равен 2.3.4", PardPremiereAdapter.pluginVersion, "2.3.4");
+    check("pluginVersion плагина равен 2.4.0", PardPremiereAdapter.pluginVersion, "2.4.0");
     check("флаг qeDom строго false", desc.capabilities.qeDom, false);
     check("флаг extendScript строго false", desc.capabilities.extendScript, false);
     check("поддержка proxyTracking true", desc.capabilities.proxyTracking, true);
@@ -1392,6 +1392,97 @@ group("Обнаружение аудио- и видеодорожек через
     check("UXP timelineOnly: ровно 2 клипа отобраны для защиты", auditTlOnly && auditTlOnly.items && auditTlOnly.items.length, 2);
     check("UXP timelineOnly: аудиоклип ElevenLabs присутствует среди отобранных", auditTlOnly.items.some(function (it) { return it.name === "ElevenLabs_VoiceOver_Hero.mp3"; }), true);
     check("UXP timelineOnly: видеоклип присутствует среди отобранных", auditTlOnly.items.some(function (it) { return it.name === "RawCameraShot_001.mov"; }), true);
+})();
+
+/* ========================================================================= */
+group("Вложенная папка: getItems() есть только у FolderItem");
+/* ========================================================================= */
+/*
+ * Дети папки приходят как ProjectItem, а getItems() документирован только у
+ * FolderItem. Вложенный бин опознавался как папка и не открывался: обход
+ * возвращал пустой список, и всё глубже первого уровня для аудита не
+ * существовало. Проявилось это не сразу: пока медиа лежало в корне проекта,
+ * обход находил его — и только после раскладки по бинам следующий проход
+ * сообщил «в проекте нет элементов».
+ */
+(function () {
+    var nestedDir = testDir + "/nested";
+    var nestedMedia = nestedDir + "/deep_clip.mp4";
+    var nestedPrproj = nestedDir + "/Nested.prproj";
+    writeFile(nestedMedia, "DEEP_MEDIA");
+    writeFile(nestedPrproj, "PRPROJ");
+
+    var deepClip = {
+        name: "deep_clip.mp4",
+        type: 1,
+        nodeId: "clip_deep",
+        getMediaFilePath: function () { return nestedMedia; }
+    };
+
+    /* Вид папки: его отдаёт только FolderItem.cast. */
+    var innerFolderView = {
+        name: "07",
+        type: 2,
+        nodeId: "bin_inner",
+        getItems: function () { return [deepClip]; }
+    };
+    /* Так папка выглядит в списке детей: ProjectItem без getItems. */
+    var innerBinItem = { name: "07", type: 2, nodeId: "bin_inner" };
+
+    var outerFolderView = {
+        name: "02",
+        type: 2,
+        nodeId: "bin_outer",
+        getItems: function () { return [innerBinItem]; }
+    };
+    var outerBinItem = { name: "02", type: 2, nodeId: "bin_outer" };
+
+    var nestedProj = new mock.MockProject("guid-nested", nestedPrproj, "Nested.prproj");
+    var nestedRoot = nestedProj.getRootItem();
+    nestedRoot.addItem(outerBinItem);
+
+    var nestedPpro = new mock.MockPremierePro("25.6.0");
+    function NestedFolderItem() {}
+    NestedFolderItem.cast = function (node) {
+        if (node === outerBinItem) return outerFolderView;
+        if (node === innerBinItem) return innerFolderView;
+        if (node && typeof node.getItems === "function") return node;
+        return null;
+    };
+    NestedFolderItem.queryCast = function (node) { return NestedFolderItem.cast(node); };
+    nestedPpro.FolderItem = NestedFolderItem;
+    PardPremiereAdapter.setPpro(nestedPpro);
+
+    var nestedChildren = null;
+    PardPremiereAdapter.resolveChildren(outerBinItem, function (list) { nestedChildren = list; });
+    check("вложенная папка открывается после приведения", (nestedChildren || []).length, 1);
+
+    var nestedReport = null;
+    PardPremiereAdapter.auditMedia(nestedProj, { timelineOnly: false }, function (err, rep) { nestedReport = rep; });
+
+    /*
+     * FolderItem может оказаться не функцией, а объектом со статикой. Тогда
+     * instanceof бросает TypeError, и обход проекта обрывался молча: отчёт
+     * приходил успешным и пустым. Проверяется на том же дереве.
+     */
+    var plainPpro = new mock.MockPremierePro("25.6.0");
+    plainPpro.FolderItem = {
+        cast: NestedFolderItem.cast,
+        queryCast: NestedFolderItem.queryCast
+    };
+    PardPremiereAdapter.setPpro(plainPpro);
+    var plainReport = null;
+    PardPremiereAdapter.auditMedia(nestedProj, { timelineOnly: false }, function (err, rep) { plainReport = rep; });
+
+    PardPremiereAdapter.setPpro(mockPpro);
+
+    check("FolderItem без конструктора не обрывает обход", (plainReport && plainReport.items || []).length, 1);
+
+    check("аудит вложенной структуры прошёл", nestedReport && nestedReport.ok, true);
+    var nestedItems = (nestedReport && nestedReport.items) || [];
+    check("файл на третьем уровне найден", nestedItems.length, 1);
+    check("имя найденного файла", nestedItems[0] && nestedItems[0].name, "deep_clip.mp4");
+    check("путь папки собран целиком", nestedItems[0] && nestedItems[0].binPath, "02/07");
 })();
 
 /* ========================================================================= */

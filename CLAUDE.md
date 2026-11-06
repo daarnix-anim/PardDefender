@@ -54,7 +54,7 @@
 ## Команды
 
 ```bash
-node tests/run-all.js         # 12 тестовых наборов (AE, Premiere, e2e); должно быть зелено
+node tests/run-all.js         # 17 тестовых наборов (AE, Premiere, e2e); должно быть зелено
 node tools/validate-uxp.js    # валидация UXP манифеста и чистоты кода Premiere Pro
 node tools/build-map.js       # пересобрать PROJECT_MAP.md и docs/project-map.html
 node tools/build-map.js --check # проверить, что карта не устарела (CI/хук)
@@ -81,6 +81,7 @@ Premiere Pro (UXP):
   adapter.js  →  аудит, классификация (clip, sequence, proxy), дерево бинов
   copy-engine.js → асинхронное поблочное копирование через UXP fs + relink
   duplicates.js  → точные SHA-256 дубликаты и транзакционная консолидация
+  bin-organizer.js → раскладка панели проекта: папка на секвенцию, внутри по типу файла
 
 Общие структуры (.parddefender/):
   workspace-store.js / sync-coordinator.js → projects.json, events.jsonl, locks, intents

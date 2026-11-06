@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--
-  @map role: Разметка UXP-панели для Premiere Pro: вкладки Защита, Дубликаты и Журнал.
+  @map role: Разметка UXP-панели для Premiere Pro: вкладки Защита, Дубликаты, Порядок и Журнал.
   @map status: ready
   @map layer: ui
 -->
@@ -18,7 +18,7 @@
                     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                 </svg>
                 <span class="brand">PardDefender</span>
-                <span class="version" id="version">v2.3.4</span>
+                <span class="version" id="version">v2.4.0</span>
             </div>
             <button id="btn-pause-ui" class="btn btn-mini btn-pause-toggle" title="Приостановить фоновое сканирование; начатая защита завершится">⏸ Пауза</button>
             <button id="btn-scan" class="btn btn-mini" title="Повторно проверить файлы и ссылки проекта">↻ Сканировать проект</button>
@@ -45,6 +45,7 @@
         <nav class="tabs-bar" id="tabs">
             <button class="tab-btn is-active" data-tab="protect" id="tab-protect">ЗАЩИТА</button>
             <button class="tab-btn" data-tab="duplicates" id="tab-duplicates">ДУБЛИКАТЫ<span class="tab-badge" id="badge-duplicates" hidden>0</span></button>
+            <button class="tab-btn" data-tab="order" id="tab-order">ПОРЯДОК</button>
             <button class="tab-btn" data-tab="log" id="tab-log">ЖУРНАЛ</button>
         </nav>
 
@@ -125,6 +126,28 @@
             </section>
         </div>
 
+        <!-- TAB: ORDER (раскладка панели проекта по папкам) -->
+        <div class="tab-pane" id="pane-order" hidden>
+            <div class="actions-bar">
+                <button id="btn-plan-bins" class="btn btn-primary">ПОКАЗАТЬ ПЛАН</button>
+                <button id="btn-apply-bins" class="btn btn-unused" disabled title="Создать папки и переместить элементы проекта">📂 РАЗЛОЖИТЬ ПО ПАПКАМ</button>
+            </div>
+
+            <label class="order-option">
+                <input type="checkbox" id="chk-keep-manual">
+                Не трогать папки, созданные вручную
+            </label>
+
+            <div id="banner-order-status" class="alert-banner alert-info" hidden></div>
+
+            <section class="items-section">
+                <div class="section-title">Папка на каждую секвенцию, внутри — по типу файла (<span id="order-count">0</span>)</div>
+                <div class="order-tree" id="order-tree">
+                    <div class="empty-state">Нажмите «ПОКАЗАТЬ ПЛАН». Файлы каждой секвенции уедут в её папку, общие — в SHARED, не попавшие ни в одну секвенцию — в UNUSED. Файлы на диске не двигаются, элементы проекта не удаляются.</div>
+                </div>
+            </section>
+        </div>
+
         <!-- TAB: LOG -->
         <div class="tab-pane" id="pane-log" hidden>
             <div class="actions-bar">
@@ -137,6 +160,7 @@
     <script src="copy-engine.js"></script>
     <script src="duplicates.js"></script>
     <script src="adapter.js"></script>
+    <script src="bin-organizer.js"></script>
     <script src="sync-coordinator.js"></script>
     <script src="main.js"></script>
 </body>

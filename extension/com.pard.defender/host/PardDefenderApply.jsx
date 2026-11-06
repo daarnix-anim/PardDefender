@@ -495,10 +495,26 @@
             return result;
         }
 
-        var undoStarted = false;
+        var undoStarted = false, suppressing = false;
         try {
             app.beginUndoGroup("PardDefender: Relink protected sources");
             undoStarted = true;
+
+            /*
+             * A modal dialog here stops ExtendScript dead: evalScript does
+             * not return until somebody clicks it, so the panel hangs and
+             * the owner cannot work. item.replace() can raise one - Cineware
+             * does it for .c4d footage - and this is a batch operation that
+             * nobody is watching. Suppressed, After Effects throws instead,
+             * which is exactly what the per-entry catch below wants.
+             *
+             * The layered import path has done this since 2.0.3; the plain
+             * replace path never did.
+             */
+            if (typeof app.beginSuppressDialogs === "function") {
+                try { app.beginSuppressDialogs(); suppressing = true; }
+                catch (eSuppress) { suppressing = false; }
+            }
 
             /* One pass over the project for the whole plan, not one per entry. */
             var index = buildProjectIndex();
@@ -655,6 +671,8 @@
             result.error = str(error) + " (line " + str(error.line) + ")";
         }
 
+        /* false: accumulated alerts are dropped, not shown in a heap. */
+        if (suppressing) { try { app.endSuppressDialogs(false); } catch (eEnd) {} }
         if (undoStarted) { try { app.endUndoGroup(); } catch (e2) {} }
         return result;
     };

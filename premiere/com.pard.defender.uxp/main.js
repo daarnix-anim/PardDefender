@@ -1,9 +1,9 @@
 /*
  * PardDefender - Premiere Pro UXP Plugin Main Controller
  *
- * @map role: UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИТА», «ДУБЛИКАТЫ» и «ЖУРНАЛ»,
- *           копирование внешних медиа в workspace с перелинковкой, поиск дубликатов,
- *           поиск по всей библиотеке, объединение с приоритетом AE и журнал операций.
+ * @map role: UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИТА», «ДУБЛИКАТЫ», «ПОРЯДОК»
+ *           и «ЖУРНАЛ», копирование внешних медиа в workspace с перелинковкой, поиск
+ *           дубликатов, раскладка панели проекта по папкам и журнал операций.
  * @map status: ready
  *
  * Strictly enforces zero deletions of original files and no removal of project items.
@@ -47,7 +47,15 @@
         badgeDuplicates: document.getElementById("badge-duplicates"),
         paneProtect: document.getElementById("pane-protect"),
         paneDuplicates: document.getElementById("pane-duplicates"),
+        paneOrder: document.getElementById("pane-order"),
         paneLog: document.getElementById("pane-log"),
+
+        btnPlanBins: document.getElementById("btn-plan-bins"),
+        btnApplyBins: document.getElementById("btn-apply-bins"),
+        chkKeepManual: document.getElementById("chk-keep-manual"),
+        bannerOrderStatus: document.getElementById("banner-order-status"),
+        orderTree: document.getElementById("order-tree"),
+        orderCount: document.getElementById("order-count"),
 
         btnScanDuplicates: document.getElementById("btn-scan-duplicates"),
         duplicatesProgressBox: document.getElementById("duplicates-progress-box"),
@@ -76,6 +84,12 @@
         protectionLinks: {},
         consolidationArmedGroup: null,
         consolidationArmedUntil: 0,
+        /* Раскладка панели проекта по папкам: план, отчёт, подпись и занятость. */
+        binPlan: null,
+        binReport: null,
+        binTreeSignature: "",
+        binPlanning: false,
+        organizing: false,
         /* Рабочие папки, для которых откат незавершённого копирования уже
          * сделан в этой сессии. Один раз на папку, а не на каждый аудит. */
         recoveredWorkspaces: {}
@@ -150,6 +164,7 @@
 
         if (el.paneProtect) el.paneProtect.hidden = (tabName !== "protect");
         if (el.paneDuplicates) el.paneDuplicates.hidden = (tabName !== "duplicates");
+        if (el.paneOrder) el.paneOrder.hidden = (tabName !== "order");
         if (el.paneLog) el.paneLog.hidden = (tabName !== "log");
     }
 
@@ -967,6 +982,290 @@
         }
     }
 
+    /* ------------------------- раскладка панели проекта по папкам (ПОРЯДОК) */
+
+    var KEEP_MANUAL_KEY = "pard.premiere.keepManualBins";
+
+    function organizerAvailable() {
+        return typeof PardPremiereBinOrganizer !== "undefined" && PardPremiereBinOrganizer &&
+            typeof PardPremiereBinOrganizer.planLayout === "function";
+    }
+
+    function keepManualBins() {
+        if (el.chkKeepManual && typeof el.chkKeepManual.checked === "boolean") return !!el.chkKeepManual.checked;
+        try { return localStorage.getItem(KEEP_MANUAL_KEY) === "1"; } catch (eKm) { return false; }
+    }
+
+    function restoreKeepManualBins() {
+        var saved = false;
+        try { saved = localStorage.getItem(KEEP_MANUAL_KEY) === "1"; } catch (eRk) {}
+        if (el.chkKeepManual) el.chkKeepManual.checked = saved;
+    }
+
+    function showOrderBanner(text, kind) {
+        if (!el.bannerOrderStatus) return;
+        if (!text) {
+            el.bannerOrderStatus.hidden = true;
+            return;
+        }
+        el.bannerOrderStatus.hidden = false;
+        el.bannerOrderStatus.className = "alert-banner " + (kind === "good" ? "alert-good" : (kind === "bad" ? "alert-bad" : (kind === "warn" ? "alert-warn" : "alert-info")));
+        el.bannerOrderStatus.textContent = text;
+    }
+
+    /* Подпись содержимого: план, который не изменился, не перерисовывается,
+     * иначе innerHTML сбрасывает прокрутку и дерево становится неудобным. */
+    function binPlanSignature(plan) {
+        if (!plan || !plan.ok) return "none:" + (plan && plan.reason ? plan.reason : "");
+        var parts = [plan.keepManualBins ? "keep" : "all", plan.stats.moving, plan.stats.inPlace,
+            plan.stats.skippedManual, plan.stats.skipped];
+        for (var i = 0; i < plan.tree.length; i++) {
+            var g = plan.tree[i];
+            parts.push(g.group + ":" + g.total + "/" + g.moving);
+            for (var j = 0; j < g.bins.length; j++) {
+                parts.push(g.bins[j].bin + "=" + g.bins[j].total + "/" + g.bins[j].moving);
+            }
+        }
+        return parts.join("|");
+    }
+
+    function renderBinPlan(plan) {
+        if (!el.orderTree) return;
+        var signature = binPlanSignature(plan);
+        if (signature === state.binTreeSignature) return;
+        state.binTreeSignature = signature;
+
+        el.orderTree.innerHTML = "";
+        if (el.orderCount) el.orderCount.textContent = String(plan && plan.ok ? plan.stats.moving : 0);
+
+        if (!plan || !plan.ok) {
+            var problem = document.createElement("div");
+            problem.className = "empty-state";
+            problem.textContent = plan && plan.reason === "PROJECT_NOT_SAVED"
+                ? "Проект ещё не сохранён на диск: раскладка недоступна."
+                : "Нет данных аудита. Нажмите «СКАНИРОВАТЬ ПРОЕКТ».";
+            el.orderTree.appendChild(problem);
+            return;
+        }
+
+        var summary = document.createElement("div");
+        summary.className = "order-summary";
+        summary.textContent = "Переместить: " + plan.stats.moving +
+            " · уже на месте: " + plan.stats.inPlace +
+            (plan.stats.skippedManual ? (" · в ручных папках не тронуто: " + plan.stats.skippedManual) : "") +
+            (plan.stats.skipped ? (" · без элемента проекта: " + plan.stats.skipped) : "");
+        el.orderTree.appendChild(summary);
+
+        if (plan.tree.length === 0) {
+            var empty = document.createElement("div");
+            empty.className = "empty-state";
+            empty.textContent = "В проекте нет элементов для раскладки.";
+            el.orderTree.appendChild(empty);
+            return;
+        }
+
+        for (var i = 0; i < plan.tree.length; i++) {
+            var group = plan.tree[i];
+            var groupBox = document.createElement("div");
+            groupBox.className = "order-group order-group-" + group.kind;
+
+            var head = document.createElement("div");
+            head.className = "order-group-head";
+            head.textContent = (group.kind === "unused" ? "UNUSED — вне секвенций" :
+                (group.kind === "shared" ? "SHARED — в нескольких секвенциях" : group.group)) +
+                " · " + group.total + (group.moving ? (" (переместить " + group.moving + ")") : " (уже на месте)");
+            groupBox.appendChild(head);
+
+            for (var j = 0; j < group.bins.length; j++) {
+                var bin = group.bins[j];
+                var binBox = document.createElement("div");
+                binBox.className = "order-bin";
+                var binHead = document.createElement("div");
+                binHead.className = "order-bin-head";
+                binHead.textContent = (bin.bin || "сама секвенция") + " · " + bin.total;
+                binBox.appendChild(binHead);
+
+                var shown = bin.items.length > 40 ? 40 : bin.items.length;
+                for (var k = 0; k < shown; k++) {
+                    var row = document.createElement("div");
+                    row.className = "order-item" + (bin.items[k].moving ? " order-item-move" : "");
+                    row.textContent = (bin.items[k].moving ? "→ " : "✓ ") + bin.items[k].name;
+                    binBox.appendChild(row);
+                }
+                if (bin.items.length > shown) {
+                    var more = document.createElement("div");
+                    more.className = "order-item order-item-more";
+                    more.textContent = "и ещё " + (bin.items.length - shown);
+                    binBox.appendChild(more);
+                }
+                groupBox.appendChild(binBox);
+            }
+
+            el.orderTree.appendChild(groupBox);
+        }
+    }
+
+    function updateOrderButtons() {
+        var plan = state.binPlan;
+        var busy = state.organizing || state.binPlanning || state.protecting || state.consolidating || state.duplicateScanning;
+        if (el.btnPlanBins) el.btnPlanBins.disabled = !!busy;
+        if (el.btnApplyBins) {
+            var movable = !!(plan && plan.ok && plan.stats.moving > 0);
+            el.btnApplyBins.disabled = busy || !movable;
+            el.btnApplyBins.textContent = movable
+                ? ("📂 РАЗЛОЖИТЬ ПО ПАПКАМ (" + plan.stats.moving + ")")
+                : "📂 РАЗЛОЖИТЬ ПО ПАПКАМ";
+        }
+    }
+
+    /*
+     * silent — это пересчёт плана сразу после раскладки. Итог операции в
+     * баннере тогда не трогается: сообщение о том, что уже сделано, не должен
+     * затирать следующий за ним проход.
+     */
+    function rebuildBinPlan(rep, silent) {
+        var plan = PardPremiereBinOrganizer.planLayout(rep, { keepManualBins: keepManualBins() });
+        state.binPlan = plan;
+        renderBinPlan(plan);
+        updateOrderButtons();
+
+        if (!plan.ok) {
+            var problem = plan.reason === "PROJECT_NOT_SAVED"
+                ? "Раскладка невозможна: проект не сохранён на диск."
+                : "План не построен: нет данных аудита.";
+            if (silent) log(problem, "warn");
+            else showOrderBanner(problem, "warn");
+            return plan;
+        }
+        if (plan.stats.moving === 0) {
+            if (!silent) showOrderBanner("Всё уже разложено по папкам: перемещать нечего.", "good");
+            return plan;
+        }
+
+        var msg = "План раскладки: переместить " + plan.stats.moving + " элементов, папок потребуется " + plan.binsToCreate.length + ".";
+        log(msg, "neutral");
+        if (!silent) showOrderBanner(msg + " Нажмите «РАЗЛОЖИТЬ ПО ПАПКАМ».", "info");
+        return plan;
+    }
+
+    /*
+     * Раскладке нужен весь проект, а не только таймлайны: обычный отчёт панели
+     * собирается с timelineOnly, то есть без секвенций и без файлов, которые ни
+     * в одну секвенцию не входят, — а это ровно те, кому нужна папка UNUSED.
+     */
+    function planBins(silent) {
+        if (!organizerAvailable()) {
+            showOrderBanner("Модуль раскладки по папкам не загружен.", "bad");
+            return;
+        }
+        if (state.binPlanning || state.organizing) return;
+        if (workspaceBlocked(state.lastReport, "Раскладка по папкам")) return;
+
+        state.binPlanning = true;
+        if (el.btnPlanBins) el.btnPlanBins.disabled = true;
+        if (!silent) showOrderBanner("Проект сканируется целиком, включая файлы вне таймлайнов…", "info");
+
+        PardPremiereAdapter.auditMedia(null, { timelineOnly: false }, function (err, rep) {
+            state.binPlanning = false;
+            if (el.btnPlanBins) el.btnPlanBins.disabled = false;
+
+            if (err || !rep || !rep.ok) {
+                var failMsg = "Не удалось просканировать проект" + (err && err.message ? (": " + err.message) : ".");
+                log(failMsg, "bad");
+                if (!silent) showOrderBanner(failMsg, "bad");
+                return;
+            }
+            state.binReport = rep;
+            rebuildBinPlan(rep, silent);
+        });
+    }
+
+    function applyBins() {
+        if (!organizerAvailable()) {
+            showOrderBanner("Модуль раскладки по папкам не загружен.", "bad");
+            return;
+        }
+        if (state.organizing || state.protecting || state.consolidating || state.duplicateScanning) {
+            log("Другая операция ещё выполняется.", "warn");
+            return;
+        }
+
+        var plan = state.binPlan;
+        if (!plan || !plan.ok || plan.stats.moving === 0) {
+            planBins();
+            return;
+        }
+
+        var rep = state.binReport;
+        if (!rep || !rep.ok || !rep.projectSaved) {
+            showOrderBanner("Раскладка невозможна: проект не сохранён на диск.", "warn");
+            return;
+        }
+
+        /*
+         * Проект берётся асинхронным резолвером. Живой Premiere отдаёт
+         * getActiveProject() промисом, и синхронный вариант там возвращает
+         * null — панель сообщала «нет открытого проекта» при открытом проекте.
+         */
+        Promise.resolve(PardPremiereAdapter.resolveActiveProject()).then(function (proj) {
+            if (!proj) {
+                showOrderBanner("Нет открытого проекта в Premiere Pro.", "bad");
+                return;
+            }
+            runBinLayout(proj, plan);
+        }, function () {
+            showOrderBanner("Нет открытого проекта в Premiere Pro.", "bad");
+        });
+    }
+
+    function runBinLayout(proj, plan) {
+        state.organizing = true;
+        updateOrderButtons();
+        if (el.btnApplyBins) el.btnApplyBins.textContent = "РАСКЛАДКА…";
+        var startMsg = "Раскладка панели проекта: " + plan.stats.moving + " элементов.";
+        log(startMsg, "work");
+        showOrderBanner(startMsg, "info");
+
+        Promise.resolve(PardPremiereBinOrganizer.applyLayout(proj, plan, {})).then(function (res) {
+            state.organizing = false;
+            state.binPlan = null;
+            state.binReport = null;
+            state.binTreeSignature = "";
+
+            var movedCount = (res && res.moved ? res.moved.length : 0);
+            var binsCount = (res && res.binsCreated ? res.binsCreated.length : 0);
+            var failedCount = (res && res.failed ? res.failed.length : 0);
+
+            var doneMsg = "Разложено элементов: " + movedCount + ", создано папок: " + binsCount +
+                (failedCount ? (", не удалось: " + failedCount) : "") +
+                ". Отменить можно обычным Ctrl+Z в Premiere Pro.";
+            log(doneMsg, failedCount ? "warn" : "good");
+            showOrderBanner(doneMsg, failedCount ? "warn" : "good");
+
+            if (failedCount) {
+                var shown = failedCount > 5 ? 5 : failedCount;
+                for (var f = 0; f < shown; f++) {
+                    log("Не перемещено: " + (res.failed[f].name || res.failed[f].target || "—") + " — " + res.failed[f].reason, "bad");
+                }
+            }
+
+            updateOrderButtons();
+            /* Отчёт панели пересобирается, а план строится заново по новому
+             * положению элементов: второй проход обязан найти ноль работы.
+             * Итог раскладки в баннере при этом остаётся на месте. */
+            triggerAudit(function () { planBins(true); }, true);
+        }, function (err) {
+            state.organizing = false;
+            state.binPlan = null;
+            state.binReport = null;
+            state.binTreeSignature = "";
+            var errMsg = "Сбой раскладки: " + (err && err.message ? err.message : "ошибка");
+            log(errMsg, "bad");
+            showOrderBanner(errMsg, "bad");
+            updateOrderButtons();
+        });
+    }
+
     function sortUnusedClips() {
         if (state.protecting || state.consolidating || state.duplicateScanning) {
             log("Защита или сортировка уже выполняется.", "warn");
@@ -1754,6 +2053,22 @@
         if (el.btnScanDuplicates) {
             el.btnScanDuplicates.onclick = function () { return scanDuplicates(); };
         }
+
+        restoreKeepManualBins();
+        if (el.chkKeepManual) {
+            el.chkKeepManual.addEventListener("change", function () {
+                try { localStorage.setItem(KEEP_MANUAL_KEY, el.chkKeepManual.checked ? "1" : "0"); } catch (eSk) {}
+                /* Настройка меняет сам план: он пересобирается из того же
+                 * отчёта, повторно сканировать проект для этого не нужно. */
+                if (state.binReport) rebuildBinPlan(state.binReport);
+            });
+        }
+        if (el.btnPlanBins) {
+            el.btnPlanBins.onclick = function () { planBins(); };
+        }
+        if (el.btnApplyBins) {
+            el.btnApplyBins.onclick = function () { applyBins(); };
+        }
         if (el.btnClearLog) {
             el.btnClearLog.addEventListener("click", function () {
                 if (el.logBox) el.logBox.innerHTML = "";
@@ -1786,6 +2101,8 @@
 
         window.PardPremiere = {
             state: state,
+            planBins: planBins,
+            applyBins: applyBins,
             sortUnusedClips: sortUnusedClips,
             protectExternalMedia: protectExternalMedia,
             scanDuplicates: scanDuplicates,

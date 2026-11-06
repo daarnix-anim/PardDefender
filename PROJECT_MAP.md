@@ -3,7 +3,7 @@
 <!-- СГЕНЕРИРОВАНО tools/build-map.js — правки будут затёрты.
      Чтобы изменить описание файла, отредактируйте блок @map в его шапке. -->
 
-Файлов: **71** · связей: **167** · собрано: 2026-10-25 16:57
+Файлов: **73** · связей: **176** · собрано: 2026-11-06 02:10
 
 Визуальная карта: [`docs/project-map.html`](docs/project-map.html) — откройте в браузере, узлы кликабельны.
 
@@ -15,7 +15,7 @@
 
 ### `PardDefenderApply.jsx`
 
-`extension/com.pard.defender/host/PardDefenderApply.jsx` · 1201 строк · работает
+`extension/com.pard.defender/host/PardDefenderApply.jsx` · 1219 строк · работает
 
 Две мутирующие операции: перелинковка на проверенную копию с сохранением интерпретации и раскладка панели проекта.
 
@@ -23,7 +23,7 @@
 
 ### `PardDefenderAudit.jsx`
 
-`extension/com.pard.defender/host/PardDefenderAudit.jsx` · 967 строк · работает
+`extension/com.pard.defender/host/PardDefenderAudit.jsx` · 1027 строк · работает
 
 Один проход по проекту → один JSON-отчёт: где что лежит, куда должно попасть на диске и в панели. Решений о времени не принимает.
 
@@ -57,13 +57,23 @@
 
 ### `adapter.js`
 
-`premiere/com.pard.defender.uxp/adapter.js` · 2267 строк · работает
+`premiere/com.pard.defender.uxp/adapter.js` · 2442 строк · работает
 
 Официальный UXP-адаптер для Premiere Pro 25.6+: инспекция проектов, рекурсивный аудит media items, классификация клипов/секвенций/proxy/generated, подключение к реестру проектов и нормализованный отчёт аудита.
 
 Использует: `copy-engine.js`
 
-Используется в: `index.html`, `main.js`, `e2e-hardening.test.js`, `premiere-adapter.test.js`, `premiere-panel-protection.test.js`, `premiere-protection.test.js`
+Используется в: `bin-organizer.js`, `index.html`, `main.js`, `e2e-hardening.test.js`, `premiere-adapter.test.js`, `premiere-panel-protection.test.js`, `premiere-protection.test.js`
+
+### `bin-organizer.js`
+
+`premiere/com.pard.defender.uxp/bin-organizer.js` · 825 строк · работает
+
+Раскладка панели проекта Premiere Pro по папкам: свой бин на каждую секвенцию, внутри — VIDEO, IMAGES, VOICE & MUSIC, SFX, AFTER EFFECTS, OTHER; файлы из нескольких секвенций уходят в SHARED, не попавшие ни в одну — в UNUSED.
+
+Использует: `copy-engine.js`, `adapter.js`
+
+Используется в: `index.html`, `main.js`, `premiere-bin-organizer.test.js`, `premiere-panel-protection.test.js`
 
 ### `copy-engine.js`
 
@@ -71,7 +81,7 @@
 
 Асинхронное поблочное копирование через UXP fs с инкрементальным SHA-256, временными файлами .pdpart, journal-before-copy в pending.tsv, фиксацией provenance в assets.tsv и безопасной перелинковкой клипов Premiere.
 
-Используется в: `adapter.js`, `index.html`, `main.js`, `sync-coordinator.js`, `e2e-hardening.test.js`, `premiere-panel-protection.test.js`, `premiere-protection.test.js`
+Используется в: `adapter.js`, `bin-organizer.js`, `index.html`, `main.js`, `sync-coordinator.js`, `e2e-hardening.test.js`, `premiere-panel-protection.test.js`, `premiere-protection.test.js`
 
 ### `duplicates.js`
 
@@ -101,11 +111,11 @@ _Описание не задано._
 
 ### `main.js`
 
-`premiere/com.pard.defender.uxp/main.js` · 1807 строк · работает
+`premiere/com.pard.defender.uxp/main.js` · 2124 строк · работает
 
-UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИТА», «ДУБЛИКАТЫ» и «ЖУРНАЛ», копирование внешних медиа в workspace с перелинковкой, поиск дубликатов, поиск по всей библиотеке, объединение с приоритетом AE и журнал операций.
+UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИТА», «ДУБЛИКАТЫ», «ПОРЯДОК» и «ЖУРНАЛ», копирование внешних медиа в workspace с перелинковкой, поиск дубликатов, раскладка панели проекта по папкам и журнал операций.
 
-Использует: `copy-engine.js`, `adapter.js`, `sync-coordinator.js`, `duplicates.js`
+Использует: `copy-engine.js`, `adapter.js`, `sync-coordinator.js`, `bin-organizer.js`, `duplicates.js`
 
 Используется в: `index.html`, `host-adapter.test.js`, `panel.test.js`, `runtime.test.js`
 
@@ -183,7 +193,7 @@ UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИ
 
 ### `issues.js`
 
-`extension/com.pard.defender/client/issues.js` · 323 строк · работает
+`extension/com.pard.defender/client/issues.js` · 331 строк · работает
 
 Хранилище проблем: четыре класса ошибок, расписание повторов, предохранитель. Одна строка на элемент, а не на попытку.
 
@@ -193,7 +203,7 @@ UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИ
 
 ### `main.js`
 
-`extension/com.pard.defender/client/main.js` · 4616 строк · работает
+`extension/com.pard.defender/client/main.js` · 4722 строк · работает
 
 Оркестратор панели: владеет таймерами, решает когда действовать, собирает планы для хоста и рисует интерфейс.
 
@@ -239,7 +249,7 @@ UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИ
 
 ### `workspace-store.js`
 
-`extension/com.pard.defender/client/workspace-store.js` · 523 строк · работает
+`extension/com.pard.defender/client/workspace-store.js` · 630 строк · работает
 
 Общий слой метаданных рабочей зоны: идентификация проектов, блокировки и журнал событий.
 
@@ -257,11 +267,11 @@ UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИ
 
 ### `index.html`
 
-`premiere/com.pard.defender.uxp/index.html` · 144 строк · работает
+`premiere/com.pard.defender.uxp/index.html` · 168 строк · работает
 
-Разметка UXP-панели для Premiere Pro: вкладки Защита, Дубликаты и Журнал.
+Разметка UXP-панели для Premiere Pro: вкладки Защита, Дубликаты, Порядок и Журнал.
 
-Использует: `copy-engine.js`, `duplicates.js`, `adapter.js`, `sync-coordinator.js`, `main.js`, `styles.css`
+Использует: `copy-engine.js`, `duplicates.js`, `adapter.js`, `bin-organizer.js`, `sync-coordinator.js`, `main.js`, `styles.css`
 
 ### `styles.css`
 
@@ -271,7 +281,7 @@ UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИ
 
 ### `styles.css`
 
-`premiere/com.pard.defender.uxp/styles.css` · 833 строк · работает
+`premiere/com.pard.defender.uxp/styles.css` · 930 строк · работает
 
 Стили темы UXP-панели для Premiere Pro в едином тёмном визуальном стиле PardDefender (идентично After Effects).
 
@@ -361,7 +371,7 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `host.test.js`
 
-`tests/host.test.js` · 2039 строк · работает
+`tests/host.test.js` · 2119 строк · работает
 
 186 проверок хоста: рабочая папка, ветки, маршруты, многослойные PSD/AI, секвенции, границы раскладки.
 
@@ -371,7 +381,7 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `mock-ae.js`
 
-`tests/mock-ae.js` · 512 строк · работает
+`tests/mock-ae.js` · 543 строк · работает
 
 Мок объектной модели After Effects: настоящие .jsx загружаются через vm.
 
@@ -389,15 +399,15 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `mock-premiere.js`
 
-`tests/mock-premiere.js` · 330 строк · работает
+`tests/mock-premiere.js` · 434 строк · работает
 
 Мок официального UXP DOM Premiere Pro 25.6+ для автономных тестов без Premiere.
 
-Используется в: `e2e-hardening.test.js`, `premiere-adapter.test.js`, `premiere-duplicates.test.js`, `premiere-protection.test.js`
+Используется в: `e2e-hardening.test.js`, `premiere-adapter.test.js`, `premiere-bin-organizer.test.js`, `premiere-duplicates.test.js`, `premiere-protection.test.js`
 
 ### `panel.test.js`
 
-`tests/panel.test.js` · 1990 строк · работает
+`tests/panel.test.js` · 2205 строк · работает
 
 Проверки самой панели: вкладки, кнопки, места блоков и дисциплина перерисовки. Первый набор, который запускает main.js.
 
@@ -407,11 +417,21 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `premiere-adapter.test.js`
 
-`tests/premiere-adapter.test.js` · 1433 строк · работает
+`tests/premiere-adapter.test.js` · 1524 строк · работает
 
 30 проверок фундамента Premiere Pro UXP адаптера.
 
 Использует: `adapter.js`, `mock-premiere.js`
+
+Используется в: `run-all.js`
+
+### `premiere-bin-organizer.test.js`
+
+`tests/premiere-bin-organizer.test.js` · 883 строк · работает
+
+Проверки раскладки панели проекта Premiere по папкам: классификация, принадлежность секвенции, SHARED, UNUSED, ручные папки и транзакции.
+
+Использует: `bin-organizer.js`, `mock-premiere.js`
 
 Используется в: `run-all.js`
 
@@ -427,11 +447,11 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `premiere-panel-protection.test.js`
 
-`tests/premiere-panel-protection.test.js` · 277 строк · работает
+`tests/premiere-panel-protection.test.js` · 396 строк · работает
 
 Исполнение панели Premiere: аудиомаршруты, AE-метки, relink и сбои.
 
-Использует: `adapter.js`, `copy-engine.js`, `duplicates.js`, `sync-coordinator.js`
+Использует: `adapter.js`, `copy-engine.js`, `duplicates.js`, `bin-organizer.js`, `sync-coordinator.js`
 
 Используется в: `run-all.js`
 
@@ -455,11 +475,11 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `run-all.js`
 
-`tests/run-all.js` · 42 строк · работает
+`tests/run-all.js` · 43 строк · работает
 
 Прогоняет все наборы и выдаёт один вердикт.
 
-Использует: `host.test.js`, `copy-queue.test.js`, `runtime.test.js`, `host-adapter.test.js`, `workspace-store.test.js`, `duplicate-index.test.js`, `consolidation.test.js`, `font-engine.test.js`, `premiere-adapter.test.js`, `premiere-protection.test.js`, `premiere-duplicates.test.js`, `premiere-uxp-io.test.js`, `sync-coordinator.test.js`, `panel.test.js`, `premiere-panel-protection.test.js`, `e2e-hardening.test.js`
+Использует: `host.test.js`, `copy-queue.test.js`, `runtime.test.js`, `host-adapter.test.js`, `workspace-store.test.js`, `duplicate-index.test.js`, `consolidation.test.js`, `font-engine.test.js`, `premiere-adapter.test.js`, `premiere-protection.test.js`, `premiere-duplicates.test.js`, `premiere-uxp-io.test.js`, `premiere-bin-organizer.test.js`, `sync-coordinator.test.js`, `panel.test.js`, `premiere-panel-protection.test.js`, `e2e-hardening.test.js`
 
 ### `runtime.test.js`
 
@@ -483,7 +503,7 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `workspace-store.test.js`
 
-`tests/workspace-store.test.js` · 282 строк · работает
+`tests/workspace-store.test.js` · 440 строк · работает
 
 40 проверок реестра рабочей зоны: идентификация, блокировки, журнал событий.
 
@@ -583,19 +603,19 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `CLAUDE.md`
 
-`CLAUDE.md` · 297 строк · работает
+`CLAUDE.md` · 298 строк · работает
 
 Точка входа для любого агента и нового чата: правила, архитектура, команды.  @map status: ready  @map layer: docs -->
 
 ### `PROJECT_MAP.md`
 
-`PROJECT_MAP.md` · 602 строк · работает
+`PROJECT_MAP.md` · 622 строк · работает
 
 _Описание не задано._
 
 ### `README.md`
 
-`README.md` · 1045 строк · работает
+`README.md` · 1081 строк · работает
 
 Полное описание продукта: поведение, структура папок, безопасность, метрики, ошибки, автообновление.  @map status: ready  @map layer: docs -->
 

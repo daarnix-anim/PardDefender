@@ -39,8 +39,8 @@ if (!fs.existsSync(manifestPath)) {
         if (manifest.id !== "com.pard.defender.uxp") fail("Неверный ID плагина: " + manifest.id);
         else pass("Plugin ID === com.pard.defender.uxp");
 
-        if (manifest.version !== "2.3.4") fail("Версия плагина должна быть 2.3.4 (получено: " + manifest.version + ")");
-        else pass("Version === 2.3.4");
+        if (manifest.version !== "2.4.0") fail("Версия плагина должна быть 2.4.0 (получено: " + manifest.version + ")");
+        else pass("Version === 2.4.0");
 
         var pproHost = Array.isArray(manifest.host)
             ? manifest.host.find(function (h) { return h.app === "premierepro"; })
@@ -58,7 +58,7 @@ if (!fs.existsSync(manifestPath)) {
 }
 
 // Проверка наличия ключевых файлов
-var requiredFiles = ["index.html", "main.js", "adapter.js", "copy-engine.js", "duplicates.js", "sync-coordinator.js", "styles.css"];
+var requiredFiles = ["index.html", "main.js", "adapter.js", "copy-engine.js", "duplicates.js", "bin-organizer.js", "sync-coordinator.js", "styles.css"];
 requiredFiles.forEach(function (f) {
     var full = path.join(uxpDir, f);
     if (!fs.existsSync(full)) fail("Отсутствует обязательный файл: " + f);
@@ -73,7 +73,7 @@ var forbiddenPatterns = [
     { name: "ExtendScript #include", regex: /\b#include\b/i }
 ];
 
-var jsFiles = ["main.js", "adapter.js", "copy-engine.js", "duplicates.js", "sync-coordinator.js"];
+var jsFiles = ["main.js", "adapter.js", "copy-engine.js", "duplicates.js", "bin-organizer.js", "sync-coordinator.js"];
 jsFiles.forEach(function (file) {
     var p = path.join(uxpDir, file);
     if (!fs.existsSync(p)) return;

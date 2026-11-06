@@ -154,7 +154,7 @@ var PardPremiereAdapter = (function () {
     }
 
     api.normalizePath = normalizePath;
-    api.pluginVersion = "2.3.4";
+    api.pluginVersion = "2.4.0";
 
     function stripSuffixes(stem) {
         if (!stem) return "";
@@ -379,8 +379,42 @@ var PardPremiereAdapter = (function () {
     }
 
     api.isInProjectMediaFolder = isInProjectMediaFolder;
+    /* Обход коллекций и распознавание бинов нужны раскладке по папкам.
+     * Второй реализации этих правил в проекте быть не должно. */
+    api.resolveChildren = resolveChildren;
+    api.isBinNode = function (node, rootItem) { return isBinNode(node, rootItem); };
 
-    function resolveChildren(node, callback) {
+    /*
+     * getItems() документирован у FolderItem и отсутствует у ProjectItem, а
+     * дети приходят именно как ProjectItem. Вложенная папка опознавалась как
+     * папка, но не открывалась: обход возвращал пустой список, и всё, что
+     * лежало глубже первого уровня, для аудита не существовало. Нашлось это
+     * только когда раскладка разложила медиа по бинам и следующий проход
+     * сообщил «в проекте нет элементов».
+     */
+    function asOpenableFolder(node) {
+        if (!node) return null;
+        if (typeof node.getItems === "function" || typeof node.getChildren === "function") return node;
+        if (ppro && ppro.FolderItem) {
+            if (typeof ppro.FolderItem.cast === "function") {
+                try {
+                    var casted = ppro.FolderItem.cast(node);
+                    if (casted && typeof casted.getItems === "function") return casted;
+                } catch (eCast) {}
+            }
+            if (typeof ppro.FolderItem.queryCast === "function") {
+                try {
+                    var queried = ppro.FolderItem.queryCast(node);
+                    if (queried && typeof queried.getItems === "function") return queried;
+                } catch (eQuery) {}
+            }
+        }
+        return node;
+    }
+    api.asOpenableFolder = asOpenableFolder;
+
+    function resolveChildren(rawNode, callback) {
+        var node = asOpenableFolder(rawNode);
         if (!node) return callback([]);
         var raw = null;
         if (typeof node.getChildren === "function") {
@@ -460,9 +494,15 @@ var PardPremiereAdapter = (function () {
 
         // 3. Premiere Pro host constants and classes
         if (ppro) {
-            if (ppro.FolderItem && (node instanceof ppro.FolderItem || (typeof ppro.FolderItem.queryCast === "function" && ppro.FolderItem.queryCast(node)))) {
-                return true;
-            }
+            /* instanceof падает, если FolderItem окажется не функцией, а
+             * объектом со статикой. Исключение здесь обрывало весь обход
+             * проекта молча, поэтому проверка обёрнута. */
+            try {
+                if (ppro.FolderItem && typeof ppro.FolderItem === "function" && node instanceof ppro.FolderItem) return true;
+            } catch (eInst) {}
+            try {
+                if (ppro.FolderItem && typeof ppro.FolderItem.queryCast === "function" && ppro.FolderItem.queryCast(node)) return true;
+            } catch (eQc) {}
             if (ppro.ProjectItemType) {
                 if (typeof ppro.ProjectItemType.BIN !== "undefined" && node.type === ppro.ProjectItemType.BIN) return true;
                 if (typeof ppro.ProjectItemType.ROOT !== "undefined" && node.type === ppro.ProjectItemType.ROOT) return true;
@@ -835,6 +875,66 @@ var PardPremiereAdapter = (function () {
                     var timelineReferences = [];
                     var metadataPathByName = {};
 
+                    /* Какая секвенция держит элемент и на каких звуковых дорожках он
+                     * лежит. Обход строго последовательный, поэтому «текущая
+                     * секвенция» и «текущая дорожка» — обычные переменные. */
+                    var seqNamesByUsageKey = {};
+                    var audioTracksByUsageKey = {};
+                    var currentSeqName = "";
+                    var currentTrackName = "";
+                    var currentTrackIsAudio = false;
+
+                    function noteUsageKey(key) {
+                        if (!key) return;
+                        var k = String(key).trim();
+                        /* «id:» или «path:» без значения — не ключ, а пустой префикс:
+                         * по нему сошлись бы все элементы без идентификатора. */
+                        if (!k || k.charAt(k.length - 1) === ":") return;
+                        if (currentSeqName) {
+                            if (!seqNamesByUsageKey[k]) seqNamesByUsageKey[k] = {};
+                            seqNamesByUsageKey[k][currentSeqName] = true;
+                        }
+                        if (currentTrackIsAudio && currentTrackName) {
+                            if (!audioTracksByUsageKey[k]) audioTracksByUsageKey[k] = {};
+                            audioTracksByUsageKey[k][currentTrackName] = true;
+                        }
+                    }
+
+                    function usageFacts(keys) {
+                        var seqs = {};
+                        var tracks = {};
+                        for (var ki = 0; ki < keys.length; ki++) {
+                            var k = keys[ki] ? String(keys[ki]).trim() : "";
+                            if (!k || k.charAt(k.length - 1) === ":") continue;
+                            var sMap = seqNamesByUsageKey[k];
+                            if (sMap) {
+                                for (var sName in sMap) {
+                                    if (sMap.hasOwnProperty(sName)) seqs[sName] = true;
+                                }
+                            }
+                            var tMap = audioTracksByUsageKey[k];
+                            if (tMap) {
+                                for (var tName in tMap) {
+                                    if (tMap.hasOwnProperty(tName)) tracks[tName] = true;
+                                }
+                            }
+                        }
+                        return { sequences: Object.keys(seqs), audioTrackNames: Object.keys(tracks) };
+                    }
+
+                    /* Элементы без пути (multicam, merged, generated) опознаются
+                     * только по идентификатору и имени. */
+                    function nodeUsageFacts(node, nodeId) {
+                        var nameLow = (node && node.name ? String(node.name) : "").toLowerCase();
+                        return usageFacts([
+                            "id:" + (nodeId || ""),
+                            "id:" + ((node && node.nodeId) || ""),
+                            "id:" + ((node && node.treePath) || ""),
+                            nameLow,
+                            "stem:" + stripSuffixes(normalizeKey(nameLow))
+                        ]);
+                    }
+
                     function registerSequence(seq) {
                         if (!seq) return;
                         var sId = String(seq.id || seq.guid || seq.sequenceID || seq.name || "");
@@ -874,8 +974,10 @@ var PardPremiereAdapter = (function () {
                                 tName = tName || "";
                                 if (tName) {
                                     usedProjectItemNames[tName.toLowerCase()] = true;
+                                    noteUsageKey(tName.toLowerCase());
                                     var s1 = stripSuffixes(normalizeKey(tName));
                                     if (s1) usedProjectItemStems[s1] = true;
+                                    if (s1) noteUsageKey("stem:" + s1);
                                     if (metadataPathByName && metadataPathByName[tName.trim()]) {
                                         var mFromMetaT = normalizePath(metadataPathByName[tName.trim()]);
                                         if (mFromMetaT) usedMediaPaths[mFromMetaT.toLowerCase()] = true;
@@ -889,7 +991,10 @@ var PardPremiereAdapter = (function () {
                                 return maybeAwait(rawTPath, function (tPath) {
                                     if (tPath) {
                                         var normTP = normalizePath(tPath);
-                                        if (normTP) usedMediaPaths[normTP.toLowerCase()] = true;
+                                        if (normTP) {
+                                            usedMediaPaths[normTP.toLowerCase()] = true;
+                                            noteUsageKey("path:" + normTP.toLowerCase());
+                                        }
                                     }
 
                                     var rawPi = null;
@@ -904,8 +1009,10 @@ var PardPremiereAdapter = (function () {
                                         var piName = pi.name || "";
                                         if (piName) {
                                             usedProjectItemNames[piName.toLowerCase()] = true;
+                                            noteUsageKey(piName.toLowerCase());
                                             var s2 = stripSuffixes(normalizeKey(piName));
                                             if (s2) usedProjectItemStems[s2] = true;
+                                            if (s2) noteUsageKey("stem:" + s2);
                                             if (metadataPathByName && metadataPathByName[piName.trim()]) {
                                                 var mFromMetaPi = normalizePath(metadataPathByName[piName.trim()]);
                                                 if (mFromMetaPi) usedMediaPaths[mFromMetaPi.toLowerCase()] = true;
@@ -915,16 +1022,31 @@ var PardPremiereAdapter = (function () {
                                         if (typeof pi.getId === "function") {
                                             try {
                                                 var piGetId = pi.getId();
-                                                if (piGetId) usedProjectItemIds[String(piGetId)] = true;
+                                                if (piGetId) {
+                                                    usedProjectItemIds[String(piGetId)] = true;
+                                                    noteUsageKey("id:" + String(piGetId));
+                                                }
                                             } catch (ePiGid) {}
                                         }
-                                        if (pi.nodeId) usedProjectItemIds[String(pi.nodeId)] = true;
-                                        if (pi.id) usedProjectItemIds[String(pi.id)] = true;
+                                        if (pi.nodeId) {
+                                            usedProjectItemIds[String(pi.nodeId)] = true;
+                                            noteUsageKey("id:" + String(pi.nodeId));
+                                        }
+                                        if (pi.id) {
+                                            usedProjectItemIds[String(pi.id)] = true;
+                                            noteUsageKey("id:" + String(pi.id));
+                                        }
                                         if (pi.guid) {
                                             var piGStr = typeof pi.guid.toString === "function" ? pi.guid.toString() : String(pi.guid);
-                                            if (piGStr) usedProjectItemIds[piGStr] = true;
+                                            if (piGStr) {
+                                                usedProjectItemIds[piGStr] = true;
+                                                noteUsageKey("id:" + piGStr);
+                                            }
                                         }
-                                        if (pi.treePath) usedProjectItemIds[String(pi.treePath)] = true;
+                                        if (pi.treePath) {
+                                            usedProjectItemIds[String(pi.treePath)] = true;
+                                            noteUsageKey("id:" + String(pi.treePath));
+                                        }
 
                                         var rawMPath = "";
                                         if (typeof pi.getMediaFilePath === "function") {
@@ -941,7 +1063,12 @@ var PardPremiereAdapter = (function () {
                                         return maybeAwait(rawMPath, function (mPath) {
                                             if (mPath) {
                                                 var normMP = normalizePath(mPath);
-                                                if (normMP) usedMediaPaths[normMP.toLowerCase()] = true;
+                                                if (normMP) {
+                                                    usedMediaPaths[normMP.toLowerCase()] = true;
+                                                    noteUsageKey("path:" + normMP.toLowerCase());
+                                                    var mpBase = normMP.substring(normMP.lastIndexOf("/") + 1).toLowerCase();
+                                                    if (mpBase) noteUsageKey(mpBase);
+                                                }
                                             }
                                             var exactId = typeof pi.getId === "function" ? pi.getId() : (pi.nodeId || pi.id || pi.guid || "");
                                             return maybeAwait(exactId, function (resolvedExactId) {
@@ -955,10 +1082,19 @@ var PardPremiereAdapter = (function () {
                         });
                     }
 
-                    function inspectOneTrack(track, doneTrack) {
+                    function inspectOneTrack(track, doneTrack, isAudioTrack) {
                         if (!track) return doneTrack();
                         return maybeAwait(track, function (t) {
                             if (!t) return doneTrack();
+
+                            /* Имя звуковой дорожки — лучшая подсказка о роли аудио:
+                             * дорожку «SFX» владелец подписал осознанно. */
+                            var rawTrackName = (typeof t.getName === "function")
+                                ? (function () { try { return t.getName(); } catch (eTn) { return t.name; } })()
+                                : t.name;
+                            return maybeAwait(rawTrackName, function (trackName) {
+                            currentTrackName = trackName || "";
+                            currentTrackIsAudio = !!isAudioTrack;
 
                             var clipItems = null;
                             if (typeof t.getTrackItems === "function") {
@@ -1001,6 +1137,7 @@ var PardPremiereAdapter = (function () {
                                 }
                                 nextItem();
                             });
+                            });
                         });
                     }
 
@@ -1016,7 +1153,7 @@ var PardPremiereAdapter = (function () {
                                     var rawTrk = null;
                                     try { rawTrk = s.getAudioTrack(tIdx++); } catch (eAt) {}
                                     maybeAwait(rawTrk, function (track) {
-                                        inspectOneTrack(track, nextTrk);
+                                        inspectOneTrack(track, nextTrk, true);
                                     });
                                 }
                                 nextTrk();
@@ -1037,7 +1174,7 @@ var PardPremiereAdapter = (function () {
                                     var rawTrk = null;
                                     try { rawTrk = s.getVideoTrack(tIdx++); } catch (eVt) {}
                                     maybeAwait(rawTrk, function (track) {
-                                        inspectOneTrack(track, nextTrk);
+                                        inspectOneTrack(track, nextTrk, false);
                                     });
                                 }
                                 nextTrk();
@@ -1048,13 +1185,24 @@ var PardPremiereAdapter = (function () {
 
                     function inspectLegacyTracksOfSequence(s, doneLegacy) {
                         var colls = [];
-                        if (s.audioTracks && !(typeof s.getAudioTrackCount === "function" && typeof s.getAudioTrack === "function")) colls.push(s.audioTracks);
-                        if (s.videoTracks && !(typeof s.getVideoTrackCount === "function" && typeof s.getVideoTrack === "function")) colls.push(s.videoTracks);
-                        if (s.tracks && s.tracks !== s.videoTracks && s.tracks !== s.audioTracks) colls.push(s.tracks);
+                        var collIsAudio = [];
+                        if (s.audioTracks && !(typeof s.getAudioTrackCount === "function" && typeof s.getAudioTrack === "function")) {
+                            colls.push(s.audioTracks);
+                            collIsAudio.push(true);
+                        }
+                        if (s.videoTracks && !(typeof s.getVideoTrackCount === "function" && typeof s.getVideoTrack === "function")) {
+                            colls.push(s.videoTracks);
+                            collIsAudio.push(false);
+                        }
+                        if (s.tracks && s.tracks !== s.videoTracks && s.tracks !== s.audioTracks) {
+                            colls.push(s.tracks);
+                            collIsAudio.push(false);
+                        }
 
                         var cIdx = 0;
                         function nextColl() {
                             if (cIdx >= colls.length) return doneLegacy();
+                            var isAudioColl = collIsAudio[cIdx];
                             var coll = colls[cIdx++];
                             maybeAwait(coll, function (resolvedColl) {
                                 if (!resolvedColl) return nextColl();
@@ -1066,7 +1214,7 @@ var PardPremiereAdapter = (function () {
                                     if (ti >= numT) return nextColl();
                                     var trk = typeof resolvedColl.item === "function" ? resolvedColl.item(ti) : resolvedColl[ti];
                                     ti++;
-                                    inspectOneTrack(trk, nextTrk);
+                                    inspectOneTrack(trk, nextTrk, isAudioColl);
                                 }
                                 nextTrk();
                             });
@@ -1096,9 +1244,18 @@ var PardPremiereAdapter = (function () {
                                     if (seqPi.treePath) knownSequenceIds[String(seqPi.treePath)] = true;
                                 }
 
+                                /* Всё, что найдётся на дорожках до сброса, принадлежит
+                                 * этой секвенции: именно так строится её папка. */
+                                currentSeqName = String(s.name || (seqPi && seqPi.name) || "");
+
                                 inspectAudioTracksOfSequence(s, function () {
                                     inspectVideoTracksOfSequence(s, function () {
-                                        inspectLegacyTracksOfSequence(s, doneSeq);
+                                        inspectLegacyTracksOfSequence(s, function () {
+                                            currentSeqName = "";
+                                            currentTrackName = "";
+                                            currentTrackIsAudio = false;
+                                            doneSeq();
+                                        });
                                     });
                                 });
                             });
@@ -1557,6 +1714,7 @@ var PardPremiereAdapter = (function () {
                                             hasProxy: false,
                                             proxyPath: "",
                                             size: 0,
+                                            usedBySequences: nodeUsageFacts(resolvedNode, nodeId).sequences,
                                             hostDetails: {
                                                 nodeId: resolvedNode.nodeId || null,
                                                 type: "multicam"
@@ -1586,6 +1744,7 @@ var PardPremiereAdapter = (function () {
                                                 hasProxy: false,
                                                 proxyPath: "",
                                                 size: 0,
+                                                usedBySequences: nodeUsageFacts(resolvedNode, nodeId).sequences,
                                                 hostDetails: {
                                                     nodeId: resolvedNode.nodeId || null,
                                                     type: "merged"
@@ -1746,6 +1905,7 @@ var PardPremiereAdapter = (function () {
                                                     hasProxy: false,
                                                     proxyPath: "",
                                                     size: 0,
+                                                    usedBySequences: nodeUsageFacts(resolvedNode, nodeId).sequences,
                                                     hostDetails: {
                                                         nodeId: resolvedNode.nodeId || null,
                                                         synthetic: true
@@ -2029,6 +2189,19 @@ var PardPremiereAdapter = (function () {
                                                             return ref.item === resolvedNode || ref.item === clipItem ||
                                                                 (ref.id && (ref.id === String(nodeId) || ref.id === String(resolvedId)));
                                                         }).length;
+                                                        var usage = usageFacts([
+                                                            "id:" + nodeId,
+                                                            "id:" + (resolvedId || ""),
+                                                            "id:" + (resolvedNode.treePath || ""),
+                                                            "id:" + (resolvedNode.nodeId || ""),
+                                                            "id:" + (clipItem && clipItem.nodeId ? clipItem.nodeId : ""),
+                                                            rNameLow,
+                                                            cNameLow,
+                                                            mediaFileName,
+                                                            "stem:" + rStem,
+                                                            "stem:" + cStem,
+                                                            normMedia ? ("path:" + normMedia.toLowerCase()) : ""
+                                                        ]);
                                                         collectedItems.push({
                                                             id: nodeId,
                                                             key: "p" + nodeId,
@@ -2046,6 +2219,8 @@ var PardPremiereAdapter = (function () {
                                                             usedOnTimeline: isUsedOnTimeline,
                                                             usedOnTimelineExact: exactUsage > 0,
                                                             timelineOccurrences: exactUsage,
+                                                            usedBySequences: usage.sequences,
+                                                            audioTrackNames: usage.audioTrackNames,
                                                             crossHost: crossHost,
                                                             hostDetails: {
                                                                 nodeId: resolvedId || resolvedNode.nodeId || (clipItem && clipItem.nodeId) || null,

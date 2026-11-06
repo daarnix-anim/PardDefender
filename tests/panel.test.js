@@ -117,7 +117,6 @@ function baseReport(options) {
         branches: ["Интро", "00_UNUSED", "_SHARED"],
         items: o.items || [],
         comps: o.comps || [],
-        fonts: o.fonts || [],
         counts: o.counts || {
             total: 0, protected_: 0, pending: 0, missing: 0, trusted: 0,
             unassigned: 0, panelMoves: 0, misplaced: 0, adopted: 0, proxies: 0
@@ -173,8 +172,20 @@ function launch(options) {
     };
     var intervals = [], timeouts = [];
 
-    write(reportPath, JSON.stringify(o.report || baseReport()));
+    var launchReport = o.report || baseReport();
+    write(reportPath, JSON.stringify(launchReport));
     write(layersPath, JSON.stringify(o.layers || layersReport()));
+    /*
+     * Шрифты приходят не из аудита, а из scanFontsToFile: собирать их
+     * на каждом проходе слишком дорого. Пишем ответ туда, откуда
+     * его отдаёт стаб evalScript.
+     */
+    write(fontsPath, JSON.stringify({
+        ok: true, error: "", projectSaved: true,
+        projectPath: launchReport.projectPath,
+        workspace: launchReport.workspace,
+        fonts: o.fonts || []
+    }));
 
     function evalScript(script, callback) {
         calls.scripts.push(script);
@@ -1938,16 +1949,14 @@ group("Фильтры и группировка забытых слоёв — т
 group("Шрифты проекта: вкладка, список, сохранение и удаление");
 (function () {
     var p = launch({
-        report: baseReport({
-            fonts: [
-                {
-                    postScriptName: "ArialMT",
-                    fontFamily: "Arial",
-                    fontStyle: "Regular",
-                    layers: [{ compId: "1", compName: "Main", layerIndex: 1, layerName: "Title" }]
-                }
-            ]
-        })
+        fonts: [
+            {
+                postScriptName: "ArialMT",
+                fontFamily: "Arial",
+                fontStyle: "Regular",
+                layers: [{ compId: "1", compName: "Main", layerIndex: 1, layerName: "Title" }]
+            }
+        ]
     });
 
     check("вкладка ШРИФТЫ появилась при наличии шрифтов",
@@ -1972,10 +1981,216 @@ group("Шрифты проекта: вкладка, список, сохране
 
 group("Отсутствующее начертание отображается как отсутствующее");
 (function () {
-    var p = launch({ report: baseReport({ fonts: [{ postScriptName: "MissingFace_987654321" }] }) });
+    var p = launch({ fonts: [{ postScriptName: "MissingFace_987654321" }] });
     p.id("tabs").children.filter(function (b) { return b.textContent === "ШРИФТЫ1"; })[0].onclick();
     p.click("fonts-save");
     check("панель не показывает отсутствующий шрифт готовым", p.id("fonts-list").children[0].children[0].children[1].textContent, "Не найдено точное начертание");
+})();
+
+/* --------------------------------------------- отказ хоста и 3D-файлы */
+
+function protectableItem(id, name, extra) {
+    var source = root + "/external3d/" + name;
+    var destination = workspace + "/01_assets/Интро/VIDEO/" + name;
+    write(source, "source-" + name);
+    var out = {
+        key: "i" + id, id: String(id), isProxy: false,
+        name: name, path: source, ext: "mp4", category: "video",
+        routeKey: "video", isSequence: false, sequence: null,
+        branch: "Интро", branchResolved: "Интро", unassigned: false,
+        forcedUnused: false, adopted: false, size: 12, state: "pending",
+        destRel: "01_assets/Интро/VIDEO", destFile: name,
+        destPath: destination, misplaced: false,
+        panelTarget: "02_ASSETS/Интро/VIDEO", panelPath: "",
+        panelEligible: false, hasProxy: false
+    };
+    var k;
+    for (k in (extra || {})) { if (extra.hasOwnProperty(k)) out[k] = extra[k]; }
+    return out;
+}
+
+function stubCopyOk(panel, items) {
+    panel.sandbox.PardCopyQueue.run = function (tasks, options, hooks, done) {
+        done(tasks.map(function (t) {
+            return {
+                ok: true, key: t.key, id: t.id, destPath: t.destPath,
+                files: 1, bytes: 12, reusedFiles: 0, reusedBytes: 0,
+                records: [{ sourcePath: t.sourcePath, destPath: t.destPath,
+                    size: 12, created: true }],
+                sources: [t.sourcePath]
+            };
+        }));
+    };
+    return items;
+}
+
+/*
+ * Отказ хоста не уходит в бесконечный повтор.
+ *
+ * Когда хост падал с исключением и возвращал ok: false, клиент только писал
+ * строку в журнал. Проблема для элементов не записывалась, а isDue на элемент
+ * БЕЗ истории отвечает «можно пробовать» — следующий проход собирал ту же
+ * задачу, копия уже лежала на месте, хост снова звал item.replace на том же
+ * файле и снова падал. Расписание повторов не включалось никогда, потому что
+ * включать его было нечему. Если при этом After Effects показывал модальное
+ * окно, панель вообще не давала работать.
+ */
+group("Отказ хоста не уходит в бесконечный повтор");
+(function () {
+    var looping = protectableItem("95", "loop.mp4");
+    var p = launch({ report: baseReport({ items: [looping] }) });
+    var api = p.sandbox.window.PardDefender;
+    var Issues = p.sandbox.PardIssues;
+
+    stubCopyOk(p);
+    var hostCalls = 0;
+    p.sandbox.PardHostAdapter.commitFromFileJson = function (planPath, cb) {
+        hostCalls++;
+        cb(JSON.stringify({
+            ok: false, relinked: 0, skipped: 0, failures: [],
+            error: "Cineware: footage cannot be replaced (line 412)"
+        }));
+    };
+
+    p.click("run-now");
+    check("хост был позван один раз", hostCalls, 1);
+
+    var record = Issues.get("i95");
+    check("элемент получил запись о проблеме", Boolean(record), true);
+    check("код — ошибка хоста", record.code, "HOST_ERROR");
+    check("причина сохранена целиком",
+        record.detail.indexOf("Cineware") >= 0, true);
+    check("повтор по таймеру не назначен", record.nextAttemptAt, 0);
+    check("элемент больше не считается готовым к попытке", Issues.isDue("i95"), false);
+
+    /* Главное: следующий проход не собирает ту же задачу заново. */
+    var rebuilt = api.buildCopyTasks(api.state.report, false);
+    check("следующий проход задачу не пересобирает", rebuilt.length, 0);
+
+    /* И отказ одного элемента не останавливает защиту остальных. */
+    check("автоматический режим не на паузе", api.state.paused, null);
+
+    /* Кнопка повтора в панели всё перебивает — иначе владелец заперт. */
+    Issues.retryNow("i95");
+    check("ручной повтор снова разрешает попытку", Issues.isDue("i95"), true);
+})();
+
+/*
+ * 3D копируется, но проект на копию не переводится.
+ *
+ * After Effects отказывается подменять источник таким элементам, а Cineware на
+ * .c4d показывает ещё и собственное модальное окно. Файл при этом защищён:
+ * проверенная копия лежит в папке проекта и записана в манифест, просто проект
+ * остаётся на оригинале.
+ */
+group("3D защищается копией без перелинковки");
+(function () {
+    var model = protectableItem("96", "stage.c4d", {
+        ext: "c4d", category: "model", routeKey: "model",
+        destRel: "01_assets/Интро/3D",
+        destPath: workspace + "/01_assets/Интро/3D/stage.c4d"
+    });
+    var video = protectableItem("97", "clip.mp4");
+    var p = launch({ report: baseReport({ items: [model, video] }) });
+    var api = p.sandbox.window.PardDefender;
+    var Issues = p.sandbox.PardIssues;
+
+    stubCopyOk(p);
+    var sentPlan = null;
+    p.sandbox.PardHostAdapter.commitFromFileJson = function (planPath, cb) {
+        sentPlan = JSON.parse(fs.readFileSync(native(planPath), "utf8"));
+        cb(JSON.stringify({ ok: true, relinked: 1, skipped: 0, failures: [] }));
+    };
+
+    p.click("run-now");
+
+    check("план перелинковки отправлен", Boolean(sentPlan), true);
+    check("в плане ровно одна запись", sentPlan.items.length, 1);
+    check("и это НЕ 3D, а видео", sentPlan.items[0].id, "97");
+    check("3D в плане нет",
+        sentPlan.items.some(function (e) { return e.id === "96"; }), false);
+
+    /* Копия сделана и записана в манифест: файл защищён. */
+    var manifest = fs.readFileSync(native(meta + "/assets.tsv"), "utf8");
+    check("3D попал в манифест", manifest.indexOf("stage.c4d") >= 0, true);
+
+    var record = Issues.get("i96");
+    check("3D помечен как защищённый копией", record.code, "RELINK_3D_SKIPPED");
+    check("это не требует внимания владельца", Issues.needsAttention(record), false);
+    check("и повторяться не будет", Issues.isDue("i96"), false);
+
+    /* Без этого проход каждые три минуты перехэшировал бы модель заново. */
+    var rebuilt = api.buildCopyTasks(api.state.report, false);
+    check("3D не пересобирается следующим проходом",
+        rebuilt.some(function (t) { return t.key === "i96"; }), false);
+
+    /* Оригинал на месте — правило 1. */
+    check("оригинал 3D не тронут",
+        fs.existsSync(native(root + "/external3d/stage.c4d")), true);
+})();
+
+/*
+ * Шрифты собираются не на каждом аудите.
+ *
+ * host.audit отдавал report.fonts, а чтобы его собрать, обходил все слои всех
+ * композиций и читал Source Text со всеми ключами — каждые три минуты по
+ * умолчанию, независимо от того, открыта ли вкладка шрифтов. Состав шрифтов
+ * меняется только когда правят текст, поэтому сбор запрашивает клиент: сразу
+ * после смены проекта, по кнопке и (при автосохранении или открытой вкладке)
+ * не чаще раза в десять минут.
+ */
+group("Шрифты собираются не на каждом аудите");
+(function () {
+    var p = launch({ fonts: [{ postScriptName: "ArialMT", fontFamily: "Arial" }] });
+    var api = p.sandbox.window.PardDefender;
+
+    function fontScans() {
+        return p.calls.scripts.filter(function (s) {
+            return s.indexOf("scanFontsToFile") >= 0;
+        }).length;
+    }
+
+    check("аудит больше не несёт шрифты",
+        p.sandbox.window.PardDefender.state.report.fonts === undefined, true);
+    check("после открытия проекта шрифты собраны один раз", fontScans(), 1);
+    check("и список получен из scanFontsToFile", api.state.fonts.length, 1);
+    check("вкладка ШРИФТЫ при этом доступна",
+        p.id("tabs").children.some(function (b) {
+            return b.textContent.indexOf("ШРИФТЫ") === 0;
+        }), true);
+
+    var afterOpen = fontScans();
+    api.tick(true);
+    api.tick(true);
+    api.tick(true);
+    check("повторные проходы аудита шрифты не пересобирают", fontScans(), afterOpen);
+    check("и список при этом не потерялся", api.state.fonts.length, 1);
+
+    /* Кнопка обновления собирает всегда: это прямая просьба владельца. */
+    p.click("fonts-refresh");
+    check("кнопка обновления пересобирает", fontScans(), afterOpen + 1);
+
+    /* Выдержка истекла — следующий проход соберёт заново. */
+    api.state.lastFontScanAt = 0;
+    api.state.fontsAutoSync = true;
+    var beforeAged = fontScans();
+    api.tick(true);
+    check("по истечении выдержки сбор повторяется", fontScans(), beforeAged + 1);
+
+    /* Смена проекта — шрифты прошлого проекта не наши. */
+    var other = baseReport();
+    other.projectPath = workspace + "/04_edit/Other.aep";
+    write(reportPath, JSON.stringify(other));
+    write(fontsPath, JSON.stringify({
+        ok: true, error: "", projectSaved: true,
+        projectPath: other.projectPath, workspace: other.workspace,
+        fonts: [{ postScriptName: "Montserrat-Bold", fontFamily: "Montserrat" }]
+    }));
+    var beforeSwitch = fontScans();
+    api.tick(true);
+    check("смена проекта пересобирает шрифты", fontScans(), beforeSwitch + 1);
+    check("и список относится к новому проекту",
+        api.state.fonts[0].postScriptName, "Montserrat-Bold");
 })();
 
 /* ------------------------------------------------------------------ итог */

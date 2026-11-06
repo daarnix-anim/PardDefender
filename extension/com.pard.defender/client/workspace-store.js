@@ -22,7 +22,15 @@ var PardWorkspaceStore = (function () {
 
     var SCHEMA_VERSION = 1;
     var DEFAULT_LOCK_TIMEOUT_MS = 2500;
-    var DEFAULT_STALE_LOCK_MS = 5000;
+    /*
+     * Блокировка, которую мы увидели уже старее этого срока, считается
+     * брошенной после краха. Было 5 с — слишком мало: рабочие папки лежат на
+     * Яндекс.Диске, и честно занятый процесс, шестую секунду пишущий файл,
+     * объявлялся мёртвым, после чего взаимное исключение внутри критической
+     * секции нарушено. Живость чужого процесса из CEP проверить нечем, так что
+     * порог — единственная реальная защита, и он должен быть щедрым.
+     */
+    var DEFAULT_STALE_LOCK_MS = 30000;
     var DEFAULT_POLL_MS = 40;
 
     var currentWorkspace = "";
@@ -175,6 +183,49 @@ var PardWorkspaceStore = (function () {
         } catch (e) {}
     }
 
+    /*
+     * Ожидание между попытками взять блокировку.
+     *
+     * Было активное ожидание - `while (Date.now() < until) {}` - прямо в
+     * однопоточном CEP: ядро грузится на 100%, и всё это время поток
+     * интерфейса занят. Atomics.wait спит по-настоящему, не тратя процессор.
+     *
+     * ЧЕСТНАЯ ОГОВОРКА: в главном потоке Chromium Atomics.wait запрещён и
+     * бросает TypeError, а CEP - это и есть окно Chromium. Там останется
+     * откат на прежний спин. То есть для панели AE это лечит трату
+     * процессора только если платформа разрешит; саму блокировку потока
+     * интерфейса убрать без перевода withLock в асинхронный вид нельзя, а это
+     * отдельная правка: функция возвращает значение fn() синхронно и так
+     * используется в одиннадцати местах.
+     *
+     * Поэтому главная часть правки - не здесь, а в том, что захватов стало
+     * заметно меньше (см. ensureWorkspace): ожидание почти никогда не
+     * наступает.
+     */
+    var sharedWaitSlot = null;
+    var atomicsUsable = true;
+
+    function sleepMs(ms) {
+        if (!(ms > 0)) return;
+        if (atomicsUsable && typeof Atomics !== "undefined" &&
+                typeof SharedArrayBuffer !== "undefined") {
+            try {
+                if (!sharedWaitSlot) {
+                    sharedWaitSlot = new Int32Array(new SharedArrayBuffer(4));
+                }
+                Atomics.wait(sharedWaitSlot, 0, 0, ms);
+                return;
+            } catch (eAtomics) {
+                /* Главный поток браузера: больше не пробуем. */
+                atomicsUsable = false;
+            }
+        }
+        var until = Date.now() + ms;
+        while (Date.now() < until) { /* последний резерв: спин */ }
+    }
+
+    api.sleepMs = sleepMs;
+
     api.withLock = function (workspaceRoot, lockName, fn, options) {
         if (!fs) return fn();
         var opt = options || {};
@@ -193,6 +244,7 @@ var PardWorkspaceStore = (function () {
 
         var start = Date.now();
         var acquired = false;
+        var staleSeen = null;
 
         while (!acquired) {
             try {
@@ -211,18 +263,29 @@ var PardWorkspaceStore = (function () {
                 var lockAge = owner && owner.at ? (now - owner.at) : null;
 
                 if (lockAge !== null && lockAge > staleMs) {
-                    /* Stale lock: break safely */
-                    removeDirRecursive(lockDir);
-                    continue;
+                    /*
+                     * Ломаем только то, что увидели брошенным ДВАЖДЫ — тот же
+                     * владелец и то же время, с паузой между наблюдениями.
+                     * Один взгляд может застать owner.json в момент записи:
+                     * тогда прочитанное время принадлежит не тому, кто держит
+                     * блокировку сейчас, и мы снесли бы живой лок.
+                     */
+                    if (staleSeen && staleSeen.token === (owner && owner.token) &&
+                            staleSeen.at === owner.at) {
+                        removeDirRecursive(lockDir);
+                        staleSeen = null;
+                        continue;
+                    }
+                    staleSeen = { token: owner && owner.token, at: owner.at };
+                } else {
+                    staleSeen = null;
                 }
 
                 if (now - start >= timeoutMs) {
                     throw new Error("Lock timeout on " + name + " after " + (now - start) + "ms");
                 }
 
-                /* Synchronous wait */
-                var sleepUntil = Date.now() + pollMs;
-                while (Date.now() < sleepUntil) {}
+                sleepMs(pollMs);
             }
         }
 
@@ -244,6 +307,32 @@ var PardWorkspaceStore = (function () {
     api.ensureWorkspace = function (workspaceRoot) {
         var normRoot = api.normalizePath(workspaceRoot);
         if (!normRoot) return { ok: false, error: "Не указана рабочая папка." };
+
+        /*
+         * Рабочая зона уже создана — отвечаем по файлу, без блокировки и без
+         * записи.
+         *
+         * Это самый частый захват блокировки во всём расширении: attach зовёт
+         * ensureWorkspace на КАЖДУЮ смену проекта, а та брала лок "workspace"
+         * и перезаписывала workspace.json целиком только чтобы обновить
+         * updatedAt — поле, которое нигде не читается. Каждый такой захват —
+         * это шанс встать в ожидание на общей рабочей папке, а ожидание в CEP
+         * блокирует поток интерфейса.
+         *
+         * Создание по-прежнему идёт под блокировкой: два хоста не должны
+         * выдать рабочей зоне два разных workspaceId.
+         */
+        var fastFile = api.metaDir(normRoot) + "/workspace.json";
+        var fastExisting = api.readJson(fastFile);
+        if (fastExisting && fastExisting.workspaceId &&
+                fastExisting.root === normRoot) {
+            return {
+                ok: true,
+                workspace: fastExisting,
+                workspaceId: fastExisting.workspaceId,
+                cached: true
+            };
+        }
 
         return api.withLock(normRoot, "workspace", function () {
             var meta = api.metaDir(normRoot);
@@ -418,6 +507,18 @@ var PardWorkspaceStore = (function () {
         if (!fs) return { ok: false, error: "Node fs недоступен." };
 
         var ev = eventData || {};
+        /*
+         * Проверка на дубликат нужна РЕТРАЮ: вызывающий повторяет запись с тем
+         * же eventId и вправе рассчитывать, что вторая попытка не удвоит строку.
+         * Если id мы сгенерировали сами, он нов по построению (16 случайных
+         * байт из crypto), и искать его в журнале незачем.
+         *
+         * А искали на каждой записи: весь events.jsonl построчно парсился
+         * перед каждым добавлением. O(n) на запись, O(n²) за сессию, при том
+         * что журнал растёт, а компакция ручная. Ни один вызов в проекте id не
+         * передаёт, то есть скан всегда заведомо ничего не находил.
+         */
+        var callerSuppliedId = !!ev.eventId;
         var eventId = ev.eventId || generateId("ev");
         var now = ev.createdAt || new Date().toISOString();
 
@@ -426,23 +527,29 @@ var PardWorkspaceStore = (function () {
             ensureDir(meta);
             var eventsFile = meta + "/events.jsonl";
 
-            /* Idempotency check */
-            var existingRaw = "";
-            try {
-                existingRaw = fs.readFileSync(nativePath(eventsFile), "utf8");
-            } catch (e) {}
+            /*
+             * Читается только для переданного снаружи id. Чтение, а не память:
+             * ретрай может прийти из другого процесса — AE и Premiere делят
+             * одну рабочую папку.
+             */
+            if (callerSuppliedId) {
+                var existingRaw = "";
+                try {
+                    existingRaw = fs.readFileSync(nativePath(eventsFile), "utf8");
+                } catch (e) {}
 
-            if (existingRaw) {
-                var lines = existingRaw.split(/\r?\n/);
-                for (var i = 0; i < lines.length; i++) {
-                    var l = lines[i].trim();
-                    if (!l) continue;
-                    try {
-                        var parsed = JSON.parse(l);
-                        if (parsed && parsed.eventId === eventId) {
-                            return { ok: true, eventId: eventId, duplicate: true };
-                        }
-                    } catch (eParse) {}
+                if (existingRaw) {
+                    var lines = existingRaw.split(/\r?\n/);
+                    for (var i = 0; i < lines.length; i++) {
+                        var l = lines[i].trim();
+                        if (!l) continue;
+                        try {
+                            var parsed = JSON.parse(l);
+                            if (parsed && parsed.eventId === eventId) {
+                                return { ok: true, eventId: eventId, duplicate: true };
+                            }
+                        } catch (eParse) {}
+                    }
                 }
             }
 

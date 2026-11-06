@@ -352,6 +352,11 @@ MockFile.prototype.close = function () {
     return true;
 };
 
+/* File.name в ExtendScript — это имя без папки. */
+Object.defineProperty(MockFile.prototype, "name", {
+    get: function () { return this._slash.substring(this._slash.lastIndexOf("/") + 1); }
+});
+
 MockFile.prototype.remove = function () {
     try { fs.unlinkSync(this.fsName); return true; } catch (e) { return false; }
 };
@@ -364,6 +369,32 @@ Object.defineProperty(MockFolder.prototype, "exists", { get: function () { retur
 MockFolder.prototype.create = function () {
     try { fs.mkdirSync(this.fsName, { recursive: true }); return true; }
     catch (e) { return false; }
+};
+
+/*
+ * Перечисление папки: сначала виртуальные файлы набора, затем настоящие.
+ * Хост спрашивает состав аудиопапок один раз за проход вместо восьми
+ * проверок .exists на каждый элемент, так что мок должен это уметь.
+ */
+MockFolder.prototype.getFiles = function () {
+    var base = this._slash.replace(/\/+$/, "");
+    var prefix = base.toLowerCase() + "/";
+    var out = [], seen = {}, key, rest, i, names;
+    for (key in virtualFiles) {
+        if (!virtualFiles.hasOwnProperty(key)) continue;
+        if (key.indexOf(prefix) !== 0) continue;
+        rest = key.substring(prefix.length);
+        if (!rest || rest.indexOf("/") !== -1) continue;
+        if (seen[rest]) continue;
+        seen[rest] = true;
+        out.push(new MockFile(base + "/" + rest));
+    }
+    try { names = fs.readdirSync(this.fsName); } catch (e) { names = []; }
+    for (i = 0; i < names.length; i++) {
+        if (seen[String(names[i]).toLowerCase()]) continue;
+        out.push(new MockFile(base + "/" + names[i]));
+    }
+    return out;
 };
 
 MockFolder.temp = new MockFolder(require("os").tmpdir());

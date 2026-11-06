@@ -5,6 +5,7 @@
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm"), assert = require("assert");
 const engine = require("../premiere/com.pard.defender.uxp/copy-engine");
+const organizer = require("../premiere/com.pard.defender.uxp/bin-organizer.js");
 let checks = 0;
 function check(v, msg) { assert.ok(v, msg); checks++; }
 function element() {
@@ -12,7 +13,9 @@ function element() {
         events: {},
         children: [], textContent: "", style: {}, classList: { add() {}, remove() {} },
         get firstChild() { return this.children[0]; },
-        get innerHTML() { return ""; }, set innerHTML(value) { this.children = []; },
+        get innerHTML() { return ""; },
+        /* Записи в innerHTML считаются: именно они сбрасывают прокрутку. */
+        set innerHTML(value) { this.children = []; this.htmlWrites = (this.htmlWrites || 0) + 1; },
         removeChild(el) { this.children.splice(this.children.indexOf(el), 1); },
         appendChild(el) { this.children.push(el); },
         addEventListener(name, fn) { this.events[name] = fn; },
@@ -36,10 +39,16 @@ function launch(options) {
         projectPath: "d:/Project/04_edit/test.prproj", items, stats: {}, diagnostics: o.diagnostics || [] };
     report.aeProtectedItems = o.aeProtectedItems || [];
     report.workspaceIssue = o.workspaceIssue || "";
-    const calls = { tasks: [], relinks: [], snapshots: [], saves: 0, reveals: [], audits: [], recoveries: [] };
+    const calls = { tasks: [], relinks: [], snapshots: [], saves: 0, reveals: [], audits: [], recoveries: [], layouts: [] };
     const project = { guid: "pr-1", save: async () => { calls.saves++; return true; } };
     const adapter = {
-        normalizePath: engine.normalizePath, resolveActiveProjectSync: () => project,
+        /*
+         * Живой Premiere отдаёт getActiveProject() промисом, поэтому
+         * синхронный резолвер там возвращает null. Мок, отвечавший проектом
+         * на синхронный вызов, скрывал это: панель говорила «нет открытого
+         * проекта» при открытом проекте, а набор был зелёным.
+         */
+        normalizePath: engine.normalizePath, resolveActiveProjectSync: () => null,
         resolveActiveProject: async () => project,
         identifyProject: () => ({ projectId: o.switched ? "pr-2" : "pr-1", projectPath: report.projectPath }),
         auditMedia: (p, opts, cb) => {
@@ -78,6 +87,23 @@ function launch(options) {
         localStorage: { getItem: () => null, setItem() {} },
         PardPremiereAdapter: adapter, PardPremiereCopyEngine: copy,
         PardPremiereDuplicates: require("../premiere/com.pard.defender.uxp/duplicates.js"),
+        /*
+         * План строится настоящим модулем, а применение подменяется: здесь
+         * проверяется поведение панели — что она показывает, что пишет в
+         * журнал и что делает после. Сами перемещения проверяет
+         * premiere-bin-organizer.test.js на моке проекта.
+         */
+        PardPremiereBinOrganizer: Object.assign({}, organizer, {
+            applyLayout: async (project, plan) => {
+                calls.layouts.push({ project, plan });
+                if (o.failLayout) {
+                    return { ok: false, reason: "PARTIAL", binsCreated: [], moved: [],
+                        failed: [{ id: "v", name: "External.mp4", reason: "VERIFY_FAILED" }] };
+                }
+                return { ok: true, reason: "", binsCreated: ["Timeline", "Timeline/VIDEO"],
+                    moved: plan.moves.map(m => ({ id: m.id, name: m.name, to: m.to })), failed: [] };
+            }
+        }),
         PardSyncCoordinator: { publishSnapshot: (ws, snap) => calls.snapshots.push(snap), loadSnapshot: () => null },
         require(name) { if (name === "fs") return {}; if (name === "path") return path; throw Error(name); },
         window: { addEventListener() {} }
@@ -88,6 +114,19 @@ function launch(options) {
 async function finish(panel) {
     for (let i = 0; i < 2000 && panel.api.state.protecting; i++) await new Promise(r => setTimeout(r, 1));
     check(!panel.api.state.protecting, "Busy flag cleared");
+}
+
+/*
+ * Раскладка получает проект асинхронно, значит флаг занятости поднимается не
+ * в обработчике клика, а тиком позже. Ждать «пока занято» нельзя: на момент
+ * первой проверки занято ещё не стало, и набор проверит пустой баннер.
+ */
+async function layoutSettled(panel) {
+    for (let i = 0; i < 2000; i++) {
+        await new Promise(r => setTimeout(r, 1));
+        if (panel.calls.layouts.length > 0 && !panel.api.state.organizing) return;
+    }
+    check(false, "The layout finished within the wait");
 }
 (async function () {
     let p = launch();
@@ -271,6 +310,86 @@ async function finish(panel) {
     check(p.calls.recoveries.length === 1, "Recovery still runs when the journal is clean");
     check(!p.elements["log-box"].children.some(line => line.textContent.includes("незавершённых копий")),
         "A clean journal produces no message");
+
+    /*
+     * Вкладка ПОРЯДОК. Кнопка раскладки не включается, пока плана нет: иначе
+     * владелец нажмёт её вслепую и получит перемещения, которых не видел.
+     * Элементы здесь лежат вне бинов и используются на таймлайне, значит план
+     * обязан предложить перемещение, а не отчитаться «всё на месте».
+     */
+    p = launch({ quiet: true, splitAudit: true, items: [{
+        id: "v", name: "External.mp4", path: "e:/Raw/External.mp4", binPath: "",
+        classification: "clip", usedOnTimeline: true, usedBySequences: ["Timeline"],
+        _projectItem: {}, _nativeItem: {}
+    }, {
+        id: "u", name: "Forgotten.mov", path: "e:/Raw/Forgotten.mov", binPath: "",
+        classification: "clip", usedOnTimeline: false, usedBySequences: [],
+        _projectItem: {}, _nativeItem: {}
+    }, {
+        id: "s", name: "Timeline", classification: "sequence", isSequence: true,
+        binPath: "", usedOnTimeline: true, _nativeItem: {}
+    }] });
+    check(p.elements["btn-apply-bins"].disabled !== false, "Layout button stays off until a plan is shown");
+    await p.elements["btn-plan-bins"].click();
+    /*
+     * Обычный отчёт панели собирается с timelineOnly: в нём нет ни секвенций,
+     * ни файлов вне таймлайнов. Построить по нему раскладку значит никогда не
+     * заполнить UNUSED, поэтому план обязан просить полный аудит.
+     */
+    check(p.calls.audits.some(o => o && o.timelineOnly === false), "The layout plan asks for a full project audit");
+    check(p.api.state.binPlan && p.api.state.binPlan.stats.moving === 3, "The plan covers the sequence, its clip and the forgotten file");
+    check(p.elements["btn-apply-bins"].disabled === false, "A plan with moves enables the layout button");
+    const preview = JSON.stringify(p.elements["order-tree"].children);
+    check(preview.includes("Timeline") && preview.includes("VIDEO"), "The preview names the target bins before anything moves");
+    check(preview.includes("UNUSED"), "The forgotten file is shown heading for UNUSED");
+
+    /* План, который не изменился, не перерисовывается: innerHTML сбрасывает
+     * прокрутку, и дерево становится непрокручиваемым. */
+    const treeWrites = p.elements["order-tree"].htmlWrites;
+    check(treeWrites > 0, "Showing the plan draws the preview once");
+    await p.elements["btn-plan-bins"].click();
+    check(p.elements["order-tree"].htmlWrites === treeWrites, "An unchanged plan is not redrawn");
+
+    /* Применение: панель отдаёт тот план, который показала, и отчитывается по
+     * факту — вместе с тем, что всё это отменяется одним Ctrl+Z. */
+    const auditsBeforeLayout = p.calls.audits.length;
+    await p.elements["btn-apply-bins"].click();
+    await finish(p);
+    await layoutSettled(p);
+    /* Проект ищется асинхронным резолвером: синхронный в живом Premiere
+     * возвращает null, и панель объявляла открытый проект отсутствующим. */
+    check(!p.elements["banner-order-status"].textContent.includes("Нет открытого проекта"),
+        "The open project is found although only the async resolver answers");
+    check(p.calls.layouts.length === 1, "The layout runs once per click");
+    check(p.calls.layouts[0].plan.stats.moving === 3, "The panel hands over exactly the plan it showed");
+    check(p.elements["banner-order-status"].textContent.includes("Разложено элементов: 3"),
+        "The result reports what actually moved");
+    check(p.elements["banner-order-status"].textContent.includes("Ctrl+Z"), "The owner is told the move is undoable");
+    check(p.elements["log-box"].children.some(line => line.textContent.includes("Разложено элементов: 3")),
+        "The layout result lands in the journal");
+    check(p.calls.audits.length > auditsBeforeLayout, "The project is re-scanned after the layout");
+    /* Пересчёт плана после раскладки шёл со своим баннером и затирал итог —
+     * ровно то, чем болела защита: результат операции стирало сканирование. */
+    check(p.api.state.binReport !== null, "The plan is silently rebuilt after the layout");
+
+    /* Отказ не выдаётся за успех: владелец должен увидеть, что не поехало. */
+    p = launch({ quiet: true, splitAudit: true, failLayout: true, items: [{
+        id: "v", name: "External.mp4", path: "e:/Raw/External.mp4", binPath: "",
+        classification: "clip", usedOnTimeline: true, usedBySequences: ["Timeline"],
+        _projectItem: {}, _nativeItem: {}
+    }] });
+    await p.elements["btn-plan-bins"].click();
+    await p.elements["btn-apply-bins"].click();
+    await layoutSettled(p);
+    check(p.elements["banner-order-status"].textContent.includes("не удалось: 1"), "A failed move is reported, not hidden");
+    check(p.elements["log-box"].children.some(line => line.textContent.includes("VERIFY_FAILED")),
+        "Why it failed is written down");
+
+    /* Кнопка применения без плана не перемещает ничего, а строит план. */
+    p = launch({ quiet: true, splitAudit: true });
+    await p.elements["btn-apply-bins"].click();
+    check(p.calls.layouts.length === 0, "Apply without a plan moves nothing");
+    check(p.api.state.binPlan !== null, "Apply without a plan builds one first");
 
     console.log("Итоги: пройдено " + checks + ", провалено 0");
 })().catch(e => { console.error(e); process.exitCode = 1; });

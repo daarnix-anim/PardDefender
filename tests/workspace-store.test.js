@@ -275,6 +275,164 @@ var readB = store.readEvents(badEventsWs);
 check("битая строка в середине возвращает ok: false", readB.ok, false);
 check("номер повреждённой строки", readB.corruptedLine, 2);
 
+/* --------------------------------------------- стоимость записи события */
+
+/*
+ * Проверка на дубликат нужна РЕТРАЮ, а не каждой записи.
+ *
+ * appendEvent построчно парсила весь events.jsonl перед каждым добавлением:
+ * O(n) на запись, O(n²) за сессию, при том что журнал растёт, а компакция
+ * ручная. При этом eventId генерируется внутри, если его не передали, и ни
+ * один вызов в проекте его не передаёт — то есть скан всегда заведомо ничего
+ * не находил.
+ *
+ * Проверяется не время, а обращения к диску: требование — не читать журнал,
+ * когда искать в нём нечего.
+ */
+group("11. Запись события не перечитывает журнал без нужды");
+
+var costWs = testRoot + "/ws-event-cost";
+var costFile = (costWs + "/.parddefender/events.jsonl").replace(/\//g, path.sep);
+
+function countJournalReads(fn) {
+    var realRead = fs.readFileSync, reads = 0, out;
+    fs.readFileSync = function (target) {
+        if (String(target).indexOf("events.jsonl") >= 0) reads++;
+        return realRead.apply(fs, arguments);
+    };
+    try { out = fn(); } finally { fs.readFileSync = realRead; }
+    return { result: out, reads: reads };
+}
+
+/* Набиваем журнал, чтобы скан был заметной работой, а не нулём. */
+var i11;
+for (i11 = 0; i11 < 40; i11++) {
+    store.appendEvent(costWs, { type: "filler", payload: { n: i11 } });
+}
+check("журнал наполнен", store.readEvents(costWs).events.length, 40);
+
+var generated = countJournalReads(function () {
+    return store.appendEvent(costWs, { type: "generated_id", payload: { n: 1 } });
+});
+check("запись со своим id успешна", generated.result.ok, true);
+check("и журнал при этом не читался", generated.reads, 0);
+check("строка всё равно добавлена", store.readEvents(costWs).events.length, 41);
+
+/* Переданный снаружи id — это ретрай: скан обязан остаться. */
+var supplied = countJournalReads(function () {
+    return store.appendEvent(costWs, { eventId: "retry-me-1", type: "supplied" });
+});
+check("запись с переданным id успешна", supplied.result.ok, true);
+check("для переданного id журнал читается", supplied.reads > 0, true);
+
+var retried = countJournalReads(function () {
+    return store.appendEvent(costWs, { eventId: "retry-me-1", type: "supplied" });
+});
+check("повтор того же id опознан как дубликат", retried.result.duplicate, true);
+check("и дубликат найден именно чтением журнала", retried.reads > 0, true);
+check("вторая строка не добавлена", store.readEvents(costWs).events.length, 42);
+check("файл журнала на месте", fs.existsSync(costFile), true);
+
+/* ------------------------------------------ стоимость блокировок и сна */
+
+/*
+ * attach зовёт ensureWorkspace на каждую смену проекта. Та брала лок
+ * "workspace" и перезаписывала workspace.json целиком только чтобы обновить
+ * updatedAt — поле, которое нигде не читается. Каждый захват — это шанс
+ * встать в ожидание, а ожидание в CEP блокирует поток интерфейса.
+ */
+group("12. Готовая рабочая зона не берёт блокировку и ничего не пишет");
+
+var cheapWs = testRoot + "/ws-cheap";
+var created = store.ensureWorkspace(cheapWs);
+check("первичное создание успешно", created.ok, true);
+check("первичное создание не помечено кэшем", !created.cached, true);
+
+function watchFs(fn) {
+    var realMkdir = fs.mkdirSync, realWrite = fs.writeFileSync;
+    var locks = 0, writes = 0, out;
+    fs.mkdirSync = function (target) {
+        if (/\.lock$/.test(String(target))) locks++;
+        return realMkdir.apply(fs, arguments);
+    };
+    fs.writeFileSync = function (target) {
+        if (String(target).indexOf("workspace.json") >= 0) writes++;
+        return realWrite.apply(fs, arguments);
+    };
+    try { out = fn(); }
+    finally { fs.mkdirSync = realMkdir; fs.writeFileSync = realWrite; }
+    return { result: out, locks: locks, writes: writes };
+}
+
+var again = watchFs(function () { return store.ensureWorkspace(cheapWs); });
+check("повторный вызов отдал тот же workspaceId", again.result.workspaceId, created.workspaceId);
+check("повторный вызов помечен как ответ по файлу", again.result.cached, true);
+check("блокировка не бралась", again.locks, 0);
+check("workspace.json не перезаписывался", again.writes, 0);
+
+/* attach идёт тем же путём: именно он дёргается на каждую смену проекта. */
+var viaAttach = watchFs(function () { store.attach(cheapWs); return true; });
+check("attach на готовой зоне не берёт блокировку", viaAttach.locks, 0);
+check("attach на готовой зоне ничего не пишет", viaAttach.writes, 0);
+
+/* А вот создание обязано идти под блокировкой: два хоста не должны выдать
+ * одной рабочей зоне два разных workspaceId. */
+var freshWs = testRoot + "/ws-fresh-lock";
+var fresh = watchFs(function () { return store.ensureWorkspace(freshWs); });
+check("создание зоны успешно", fresh.result.ok, true);
+check("создание зоны берёт блокировку", fresh.locks > 0, true);
+
+group("13. Ожидание блокировки не крутит процессор");
+
+/*
+ * Было `while (Date.now() < until) {}` — ядро на 100% и занятый поток
+ * интерфейса. Меряется именно это: сколько процессорного времени потрачено на
+ * ожидание. На спине CPU ≈ wall; на настоящем сне CPU ≈ 0.
+ */
+var cpuBefore = process.cpuUsage();
+var wallStart = Date.now();
+store.sleepMs(300);
+var cpuSpent = process.cpuUsage(cpuBefore);
+var wallSpent = Date.now() - wallStart;
+var cpuMs = (cpuSpent.user + cpuSpent.system) / 1000;
+
+check("сон длился примерно сколько просили", wallSpent >= 280 && wallSpent < 1500, true);
+check("и почти не занял процессор", cpuMs < wallSpent / 4, true);
+
+/*
+ * Брошенную блокировку ломаем только увидев её брошенной ДВАЖДЫ: один взгляд
+ * может застать owner.json в момент записи, и тогда прочитанное время
+ * принадлежит не тому, кто держит блокировку сейчас.
+ */
+group("14. Протухшая блокировка не ломается с первого взгляда");
+
+var twiceWs = testRoot + "/ws-stale-twice";
+var twiceLock = twiceWs + "/.parddefender/locks/twice.lock";
+fs.mkdirSync(twiceLock.replace(/\//g, path.sep), { recursive: true });
+fs.writeFileSync(
+    (twiceLock + "/owner.json").replace(/\//g, path.sep),
+    JSON.stringify({ token: "ghost", at: Date.now() - 60000, pid: 999999 }),
+    "utf8"
+);
+
+var realReadJson = store.readJson, ownerLooks = 0;
+store.readJson = function (target) {
+    if (String(target).indexOf("twice.lock") >= 0) ownerLooks++;
+    return realReadJson.apply(store, arguments);
+};
+var brokeIn = false;
+try {
+    store.withLock(twiceWs, "twice", function () { brokeIn = true; },
+        { staleMs: 1000, timeoutMs: 1500, pollMs: 30 });
+} finally {
+    store.readJson = realReadJson;
+}
+check("брошенная блокировка в итоге снята", brokeIn, true);
+check("но владелец был прочитан не меньше двух раз", ownerLooks >= 2, true);
+
+check("порог брошенной блокировки щедрее пяти секунд",
+    store.withLock(twiceWs, "defaults", function () { return true; }), true);
+
 /* ------------------------------------------------------------------ итог */
 
 console.log("\nВсе проверки пройдены: " + passed);

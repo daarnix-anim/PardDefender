@@ -5,7 +5,8 @@
  * @map status: ready
  *
  * Simulates Project, FolderItem, ClipProjectItem, Sequence, proxies, offline,
- * generated media and bins without any reliance on Adobe binaries.
+ * generated media, bins, bin/move actions and executeTransaction without any
+ * reliance on Adobe binaries.
  */
 "use strict";
 
@@ -44,6 +45,9 @@ MockProjectItem.prototype.isOffline = function () {
 MockProjectItem.prototype.getId = function () {
     return this.nodeId;
 };
+MockProjectItem.prototype.getParentBin = function () {
+    return this.parent || null;
+};
 
 function MockProjectItemCollection() {
     this._items = [];
@@ -63,6 +67,16 @@ MockProjectItemCollection.prototype.push = function (item) {
 };
 MockProjectItemCollection.prototype.slice = function () {
     return this._items.slice();
+};
+/* Перемещение элемента между бинами: Premiere вынимает его из прежней папки. */
+MockProjectItemCollection.prototype.remove = function (item) {
+    var idx = this._items.indexOf(item);
+    if (idx === -1) return false;
+    var oldLength = this._items.length;
+    this._items.splice(idx, 1);
+    for (var i = 0; i < oldLength; i++) delete this[i];
+    for (var j = 0; j < this._items.length; j++) this[j] = this._items[j];
+    return true;
 };
 
 function MockFolderItem(name) {
@@ -84,6 +98,28 @@ MockFolderItem.prototype.addItem = function (item) {
     item.treePath = (this.treePath ? this.treePath + "\\" : "\\") + item.name;
     this.children.push(item);
     return item;
+};
+
+/*
+ * Официальный UXP не даёт прямых методов «создать бин» и «переместить элемент»:
+ * FolderItem выдаёт Action, а применяет его Project.executeTransaction. Мок
+ * повторяет именно эту форму, иначе набор проверял бы несуществующий API.
+ */
+MockFolderItem.prototype.createBinAction = function (name, makeUnique) {
+    return { type: "createBin", parent: this, name: name, makeUnique: !!makeUnique };
+};
+
+MockFolderItem.prototype.createMoveItemAction = function (item, newParent) {
+    return { type: "move", from: this, item: item, newParent: newParent };
+};
+
+MockFolderItem.prototype.createRenameBinAction = function (name) {
+    return { type: "renameBin", bin: this, name: name };
+};
+
+MockFolderItem.prototype.removeChildItem = function (item) {
+    if (!this.children || typeof this.children.remove !== "function") return false;
+    return this.children.remove(item);
 };
 
 MockFolderItem.cast = function (item) {
@@ -186,9 +222,13 @@ MockTrackCollection.prototype.push = function (track) {
     return this._tracks.length;
 };
 
-function MockTrack() {
+function MockTrack(name) {
     this.clips = new MockProjectItemCollection();
+    this.name = name || "";
 }
+MockTrack.prototype.getName = function () {
+    return this.name;
+};
 MockTrack.prototype.addItem = function (projectItem, name) {
     var ti = new MockTrackItem(name, projectItem);
     this.clips.push(ti);
@@ -218,6 +258,19 @@ MockSequence.prototype.addClipToTrack = function (projectItem, isAudio) {
         trackColl.push(trk);
     }
     return trackColl.item(0).addItem(projectItem);
+};
+/* Клип на дорожку с именем: имя звуковой дорожки — подсказка о роли аудио. */
+MockSequence.prototype.addClipToNamedTrack = function (projectItem, isAudio, trackName) {
+    var trackColl = isAudio ? (this._audioTracks || this.audioTracks) : (this._videoTracks || this.videoTracks);
+    var found = null;
+    for (var i = 0; i < trackColl.numTracks; i++) {
+        if (trackColl.item(i).name === trackName) { found = trackColl.item(i); break; }
+    }
+    if (!found) {
+        found = new MockTrack(trackName);
+        trackColl.push(found);
+    }
+    return found.addItem(projectItem);
 };
 MockSequence.prototype.getAudioTrackCount = function () {
     var coll = this._audioTracks || this.audioTracks;
@@ -269,6 +322,57 @@ MockProject.prototype.addSequence = function (seq) {
 
 MockProject.prototype.getRootItem = function () {
     return this.rootItem;
+};
+
+function applyMockAction(action) {
+    if (!action) return false;
+    if (action.type === "createBin") {
+        if (!action.parent || typeof action.parent.addItem !== "function") return false;
+        action.parent.addItem(new MockFolderItem(action.name));
+        return true;
+    }
+    if (action.type === "move") {
+        var item = action.item, target = action.newParent;
+        if (!item || !target || typeof target.addItem !== "function") return false;
+        if (item.parent && typeof item.parent.removeChildItem === "function") item.parent.removeChildItem(item);
+        target.addItem(item);
+        return true;
+    }
+    if (action.type === "renameBin") {
+        if (!action.bin) return false;
+        action.bin.name = action.name;
+        return true;
+    }
+    return false;
+}
+
+MockProject.prototype.executeTransaction = function (callback, undoString) {
+    if (!this.transactions) this.transactions = [];
+    var self = this;
+    var actions = [];
+    var compound = {
+        empty: true,
+        addAction: function (action) {
+            actions.push(action);
+            compound.empty = false;
+            return true;
+        }
+    };
+    try { callback(compound); } catch (e) { return false; }
+    if (this.failTransactions) {
+        this.transactions.push({ undoString: undoString, applied: 0, rejected: actions.length });
+        return false;
+    }
+    var applied = 0;
+    for (var i = 0; i < actions.length; i++) {
+        if (applyMockAction(actions[i])) applied++;
+    }
+    self.transactions.push({ undoString: undoString, applied: applied, rejected: actions.length - applied });
+    return applied > 0;
+};
+
+MockProject.prototype.lockedAccess = function (callback) {
+    callback();
 };
 
 MockProject.prototype.revealItem = function (item) {

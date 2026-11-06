@@ -136,6 +136,54 @@
                low.indexOf("/3d objects/") !== -1;
     }
 
+    /*
+     * Where an audio file already lies inside the workspace, answered from ONE
+     * listing of each folder per pass instead of a disk probe per element.
+     *
+     * The old code built up to eight File objects per audio element and asked
+     * each whether it exists. On a project with two hundred audio files that is
+     * sixteen hundred file-system round trips, on every audit - every three
+     * minutes by default - and the workspace usually sits on a cloud-synced
+     * drive where each of those round trips is slow.
+     *
+     * The folder order IS the priority order: the first folder holding a name
+     * wins, exactly as the per-element probe did.
+     */
+    var AUDIO_LOOKUP_FOLDERS = ["03_audio/voice", "03_audio/music", "03_audio/sfx",
+        "sound/voice", "sound/music", "sound/sfx", "sound", "03_audio"];
+
+    function buildAudioLocationMap(workspace) {
+        var map = {}, i, folder, files, j, entry, name;
+        if (!workspace) return map;
+
+        for (i = 0; i < AUDIO_LOOKUP_FOLDERS.length; i++) {
+            files = null;
+            try {
+                folder = new Folder(workspace + "/" + AUDIO_LOOKUP_FOLDERS[i]);
+                if (!folder.exists) continue;
+                files = folder.getFiles();
+            } catch (eFolder) { continue; }
+            if (!files) continue;
+
+            for (j = 0; j < files.length; j++) {
+                entry = files[j];
+                if (!entry) continue;
+                /* A subfolder is not a candidate, only a file is. */
+                try {
+                    if (typeof File !== "undefined" && !(entry instanceof File)) continue;
+                } catch (eKind) {}
+                name = "";
+                try { name = str(entry.name); } catch (eName) { name = ""; }
+                if (!name) continue;
+                /* File.name is URI-encoded in ExtendScript. */
+                try { name = decodeURI(name); } catch (eDecode) {}
+                name = lower(name);
+                if (map[name] === undefined) map[name] = AUDIO_LOOKUP_FOLDERS[i];
+            }
+        }
+        return map;
+    }
+
     function isAudioLocation(folderPath) {
         if (!folderPath) return false;
         var low = "/" + host.slashes(str(folderPath)).toLowerCase() + "/";
@@ -304,20 +352,33 @@
                 currentLayer = currentComp.layer(j);
                 if (!currentLayer) continue;
 
-                var textProp = null;
+                var textProp = null, isTextLayer = false;
                 try {
-                    if (currentLayer.matchName === "ADBE Text Layer") {
-                        textProp = currentLayer.property("Source Text");
-                    }
+                    isTextLayer = currentLayer.matchName === "ADBE Text Layer";
                 } catch (eMatch) {}
 
-                if (!textProp) {
-                    try {
-                        textProp = currentLayer.property("Source Text") || currentLayer.property("ADBE Text Properties");
-                        if (textProp && textProp.property("Source Text")) {
-                            textProp = textProp.property("Source Text");
-                        }
-                    } catch (eProp) {}
+                if (isTextLayer) {
+                    try { textProp = currentLayer.property("Source Text"); } catch (eDirect) {}
+                }
+
+                /*
+                 * The fallback runs only for a layer that COULD be text. A
+                 * layer with media has a source; a text layer never does.
+                 * Without that gate every footage layer in the project paid for
+                 * two property() lookups - thousands of round trips into After
+                 * Effects on every pass, for layers that can never carry text.
+                 */
+                if (!textProp && !isTextLayer) {
+                    var hasMedia = true;
+                    try { hasMedia = !!currentLayer.source; } catch (eSrc) { hasMedia = false; }
+                    if (!hasMedia) {
+                        try {
+                            textProp = currentLayer.property("Source Text") || currentLayer.property("ADBE Text Properties");
+                            if (textProp && textProp.property("Source Text")) {
+                                textProp = textProp.property("Source Text");
+                            }
+                        } catch (eProp) {}
+                    }
                 }
 
                 if (!textProp) continue;
@@ -376,7 +437,6 @@
             branches: [],
             items: [],
             comps: [],
-            fonts: [],
             counts: {
                 total: 0, protected_: 0, pending: 0, missing: 0,
                 trusted: 0, unassigned: 0, panelMoves: 0,
@@ -409,7 +469,16 @@
             report.settings = settings;
             if (report.workspaceIssue) return report;
 
-            report.fonts = collectProjectFonts(app.project);
+            /*
+             * Fonts are NOT collected here any more.
+             *
+             * Collecting them walked every layer of every composition and
+             * read Source Text with all of its keyframes - on every audit,
+             * every three minutes by default, whether or not the owner had
+             * the fonts tab open. The set of fonts changes only when the
+             * owner edits text, so the client asks for it on its own
+             * schedule through scanFontsToFile.
+             */
 
             var ctx = {
                 settings: settings,
@@ -498,6 +567,10 @@
 
             /* Pre-pass: aggregate branches per source file path so multi-layer
              * items (e.g. PSD/AI) and shared files never split across branches. */
+            /* Built on the first audio element of the pass, and only then: a
+             * project without audio must not pay for the folder listings. */
+            var audioMap = null;
+
             var fileBranches = {};
             var fileHasUsedLayer = {};
             for (i = 1; i <= app.project.numItems; i++) {
@@ -622,26 +695,13 @@
                 );
 
                 if (report.workspace && category === "audio") {
-                    var audioFileName = isSequence ? "" : baseName(path);
+                    var audioFileName = isSequence ? "" : lower(baseName(path));
                     if (audioFileName) {
-                        var audioCandidates = [
-                            "03_audio/voice/" + audioFileName,
-                            "03_audio/music/" + audioFileName,
-                            "03_audio/sfx/" + audioFileName,
-                            "sound/voice/" + audioFileName,
-                            "sound/music/" + audioFileName,
-                            "sound/sfx/" + audioFileName,
-                            "sound/" + audioFileName,
-                            "03_audio/" + audioFileName
-                        ];
-                        for (var aci = 0; aci < audioCandidates.length; aci++) {
-                            try {
-                                var cTestFile = new File(report.workspace + "/" + audioCandidates[aci]);
-                                if (cTestFile.exists) {
-                                    destRel = audioCandidates[aci].replace(/\/[^\/]*$/, "");
-                                    break;
-                                }
-                            } catch (eCand) {}
+                        if (audioMap === null) {
+                            audioMap = buildAudioLocationMap(report.workspace);
+                        }
+                        if (audioMap[audioFileName] !== undefined) {
+                            destRel = audioMap[audioFileName];
                         }
                     }
                 }
