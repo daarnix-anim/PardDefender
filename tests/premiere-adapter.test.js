@@ -74,7 +74,7 @@ group("Метаданные хоста и флаги возможностей");
     check("адаптер - uxp", desc.adapter, "uxp");
     check("минимальная версия - 25.6", desc.minHostVersion, "25.6");
     check("манифест - версия 5", desc.manifestVersion, 5);
-    check("pluginVersion плагина равен 2.4.0", PardPremiereAdapter.pluginVersion, "2.4.0");
+    check("pluginVersion плагина равен 2.4.1", PardPremiereAdapter.pluginVersion, "2.4.1");
     check("флаг qeDom строго false", desc.capabilities.qeDom, false);
     check("флаг extendScript строго false", desc.capabilities.extendScript, false);
     check("поддержка proxyTracking true", desc.capabilities.proxyTracking, true);

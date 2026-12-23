@@ -3,7 +3,7 @@
 <!-- СГЕНЕРИРОВАНО tools/build-map.js — правки будут затёрты.
      Чтобы изменить описание файла, отредактируйте блок @map в его шапке. -->
 
-Файлов: **73** · связей: **176** · собрано: 2026-11-06 02:10
+Файлов: **73** · связей: **176** · собрано: 2026-12-23 06:15
 
 Визуальная карта: [`docs/project-map.html`](docs/project-map.html) — откройте в браузере, узлы кликабельны.
 
@@ -85,7 +85,7 @@
 
 ### `duplicates.js`
 
-`premiere/com.pard.defender.uxp/duplicates.js` · 297 строк · работает
+`premiere/com.pard.defender.uxp/duplicates.js` · 307 строк · работает
 
 Обнаружение точных дубликатов и транзакционная консолидация для Premiere Pro: вся библиотека проекта и точное использование на таймлайнах, SHA-256, приоритет защищённого AE, повторная проверка и асинхронная перелинковка, двухкликовое подтверждение и строгое отсутствие удалений файлов.
 
@@ -111,9 +111,9 @@ _Описание не задано._
 
 ### `main.js`
 
-`premiere/com.pard.defender.uxp/main.js` · 2124 строк · работает
+`premiere/com.pard.defender.uxp/main.js` · 2337 строк · работает
 
-UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИТА», «ДУБЛИКАТЫ», «ПОРЯДОК» и «ЖУРНАЛ», копирование внешних медиа в workspace с перелинковкой, поиск дубликатов, раскладка панели проекта по папкам и журнал операций.
+UI-контроллер панели Premiere Pro UXP: вкладки «Защита», «Дубликаты», «Порядок» и «Журнал», таблица элементов с сортировкой по шапке, узкий режим панели, копирование внешних медиа в workspace с перелинковкой, поиск дубликатов, раскладка панели проекта по папкам и журнал операций.
 
 Использует: `copy-engine.js`, `adapter.js`, `sync-coordinator.js`, `bin-organizer.js`, `duplicates.js`
 
@@ -267,9 +267,9 @@ UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИ
 
 ### `index.html`
 
-`premiere/com.pard.defender.uxp/index.html` · 168 строк · работает
+`premiere/com.pard.defender.uxp/index.html` · 170 строк · работает
 
-Разметка UXP-панели для Premiere Pro: вкладки Защита, Дубликаты, Порядок и Журнал.
+Разметка UXP-панели для Premiere Pro: строка проекта, вкладки Защита, Дубликаты, Порядок и Журнал, таблица элементов и закреплённый подвал с главным действием.
 
 Использует: `copy-engine.js`, `duplicates.js`, `adapter.js`, `bin-organizer.js`, `sync-coordinator.js`, `main.js`, `styles.css`
 
@@ -281,9 +281,9 @@ UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИ
 
 ### `styles.css`
 
-`premiere/com.pard.defender.uxp/styles.css` · 930 строк · работает
+`premiere/com.pard.defender.uxp/styles.css` · 1076 строк · работает
 
-Стили темы UXP-панели для Premiere Pro в едином тёмном визуальном стиле PardDefender (идентично After Effects).
+Стили компактной UXP-панели Premiere Pro: строка проекта, вкладки, таблица элементов, закреплённый подвал и узкий режим.
 
 Используется в: `index.html`
 
@@ -447,7 +447,7 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `premiere-panel-protection.test.js`
 
-`tests/premiere-panel-protection.test.js` · 396 строк · работает
+`tests/premiere-panel-protection.test.js` · 525 строк · работает
 
 Исполнение панели Premiere: аудиомаршруты, AE-метки, relink и сбои.
 
@@ -467,7 +467,7 @@ Checks the ES3 literal-regex slash restriction missed by Node's ES5+ parser.
 
 ### `premiere-uxp-io.test.js`
 
-`tests/premiere-uxp-io.test.js` · 218 строк · работает
+`tests/premiere-uxp-io.test.js` · 242 строк · работает
 
 Регрессии файлового API UXP, маршрутов и безопасного копирования Premiere.
 

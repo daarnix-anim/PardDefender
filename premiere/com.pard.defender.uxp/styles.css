@@ -1,9 +1,15 @@
 /*
  * PardDefender - Premiere Pro UXP Plugin Styles
  *
- * @map role: Стили темы UXP-панели для Premiere Pro в едином тёмном визуальном стиле PardDefender (идентично After Effects).
+ * @map role: Стили компактной UXP-панели Premiere Pro: строка проекта, вкладки, таблица элементов, закреплённый подвал и узкий режим.
  * @map status: ready
  * @map layer: ui
+ *
+ * Панель живёт в доке Premiere и бывает шириной 200 px. Поэтому:
+ *   - прокрутка ровно одна - у списка; корень по высоте окна и не скроллится;
+ *   - каждый ряд кнопок переносится (flex-wrap), ничего не обрезается;
+ *   - узкий режим включается классом .is-narrow на #app из main.js: в UXP нет
+ *     контейнерных запросов, а медиа-запросы к размеру панели не относятся.
  */
 
 :root {
@@ -12,12 +18,13 @@
     --surface-2: #2e2e2e;
     --line: #3a3a3a;
     --text: #d8d8d8;
-    --text-dim: #8f8f8f;
+    --text-dim: #9a9a9a;
     --green: #5ab552;
     --yellow: #d8a13a;
     --red: #d05353;
     --blue: #5b8fd0;
     --grey: #6c6c6c;
+    --row-h: 20px;
 }
 
 * {
@@ -26,6 +33,12 @@
     padding: 0;
 }
 
+/*
+ * hidden - всего лишь правило браузера по умолчанию, и любое авторское
+ * display: его перебивает. Десять блоков однажды поставили себе display: flex,
+ * и панель перестала переключать вкладки. Эта строка - единственное !important
+ * на display в файле, и так должно остаться.
+ */
 [hidden] {
     display: none !important;
 }
@@ -33,125 +46,121 @@
 html, body {
     margin: 0;
     padding: 0;
+    height: 100%;
     background: var(--bg);
     color: var(--text);
     font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
-    font-size: 12px;
+    font-size: 11px;
     line-height: 1.4;
     user-select: none;
     -webkit-user-select: none;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden;
 }
 
 .panel-root {
     display: flex;
     flex-direction: column;
-    padding: 10px 12px 14px;
-    gap: 8px;
-    min-height: 100vh;
+    height: 100%;
+    padding: 0;
+    overflow: hidden;
+    position: relative;
 }
 
-/* ------------------------------------------------------------------ Header */
-.head {
+/* -------------------------------------------------------------- Title bar */
+.titlebar {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-bottom: 1px solid #2a2a2a;
+    min-height: 24px;
 }
 
-.brand-group {
+/*
+ * Имя проекта, вкладки и заголовки таблицы — div, а не button: UXP рисует
+ * button собственным виджетом и перекрывает background, border и padding.
+ * На живой панели из-за этого вся шапка выглядела рядом серых «таблеток».
+ */
+.proj-toggle {
     display: flex;
     align-items: center;
-    gap: 6px;
-}
-
-.logo-icon {
-    width: 14px;
-    height: 14px;
-    color: var(--blue);
-    flex-shrink: 0;
-    display: inline-block;
-    vertical-align: middle;
-}
-
-.brand {
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--text);
-}
-
-.version {
-    font-size: 10px;
-    color: var(--text-dim);
-    margin-left: 2px;
-}
-
-.host-badge {
-    background: var(--surface-2);
-    color: var(--text-dim);
-    font-size: 9px;
-    padding: 2px 6px;
-    border-radius: 3px;
-    border: 1px solid var(--line);
-    letter-spacing: 0.03em;
-}
-
-/* ------------------------------------------------------------ Project Card */
-.project-card {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 3px;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
     gap: 4px;
-}
-
-.card-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    overflow: hidden;
-    font-size: 11px;
-}
-
-.card-row .label {
-    color: var(--text-dim);
-    flex-shrink: 0;
-    width: 85px;
-}
-
-.card-row .val {
+    flex-grow: 1;
+    min-width: 60px;
     color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.proj-toggle:hover {
+    color: #ffffff;
+}
+
+.proj-toggle .caret {
+    display: block;
+    flex-shrink: 0;
+    width: 9px;
+    font-size: 9px;
+    color: var(--text-dim);
+}
+
+.proj-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex-grow: 1;
 }
 
-.card-row .val.bold {
-    font-weight: 600;
+.icon-btn {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    background: transparent;
+    color: #a8a8a8;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease;
 }
 
-.card-row .val.mono {
-    font-family: Consolas, "Courier New", monospace;
-    font-size: 10px;
-    color: var(--text-dim);
+.icon-btn:hover:not(:disabled) {
+    color: #ffffff;
+    border-color: var(--line);
 }
 
-.card-row .val.small {
-    font-size: 10px;
+.icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.btn-dots {
+    padding: 4px 7px;
+    letter-spacing: 0;
+}
+
+.pause-toggle {
+    color: #e5c178;
+}
+
+.pause-toggle.is-paused {
+    color: #ffe082;
+    border-color: var(--yellow);
 }
 
 .status-badge {
+    display: inline-block;
+    flex-shrink: 0;
     font-size: 9px;
     font-weight: 600;
-    padding: 2px 6px;
+    padding: 1px 5px;
     border-radius: 2px;
-    flex-shrink: 0;
     background: var(--surface-2);
     border: 1px solid var(--line);
     color: var(--text-dim);
@@ -161,213 +170,180 @@ html, body {
 .status-badge.saved {
     background: #203823;
     border-color: #33552f;
-    color: var(--green);
+    color: #7cc975;
 }
 
 .status-badge.unsaved {
     background: #382e1c;
     border-color: #5a4620;
-    color: var(--yellow);
+    color: #e3b355;
 }
 
 .status-badge.paused {
-    background: #382e1c;
-    border-color: #d8a13a;
-    color: #ffd166;
-    animation: pauseBadgePulse 2s infinite ease-in-out;
-}
-
-@keyframes pauseBadgePulse {
-    0%, 100% { box-shadow: 0 0 4px rgba(216, 161, 58, 0.3); }
-    50% { box-shadow: 0 0 10px rgba(216, 161, 58, 0.65); }
-}
-
-.btn-pause-toggle {
-    border-color: #4a3e20;
-    background: #242017;
-    color: #e5c178;
-    transition: all 0.25s ease;
-}
-
-.btn-pause-toggle:hover:not(:disabled) {
-    border-color: var(--yellow);
-    color: #fff;
-}
-
-.btn-pause-toggle.is-paused {
-    border-color: #d8a13a;
     background: #3d2f14;
-    color: #ffe082;
-    animation: pauseBadgePulse 2s infinite ease-in-out;
-}
-
-.btn-pause-action {
-    margin-left: auto;
-    padding: 2px 8px;
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    flex-shrink: 0;
-    border-color: #4a3e20;
-    background: #242017;
-    color: #e5c178;
-    transition: all 0.25s ease;
-}
-
-.btn-pause-action:hover:not(:disabled) {
     border-color: var(--yellow);
-    background: #332b1c;
-    color: #fff;
-    box-shadow: 0 0 8px rgba(216, 161, 58, 0.3);
-}
-
-.btn-pause-action.is-paused {
-    border-color: #d8a13a;
-    background: linear-gradient(135deg, #3d2f14 0%, #292010 100%);
     color: #ffe082;
-    font-weight: 700;
-    animation: pauseBadgePulse 2s infinite ease-in-out;
 }
 
-.btn-quick-scan {
-    margin-left: 4px;
-    padding: 2px 8px;
-    font-size: 10px;
-    letter-spacing: 0.04em;
+.scan-indicator {
+    display: inline-block;
     flex-shrink: 0;
-    border-color: #3b506b;
-    background: #1c2736;
-    color: #9eccf7;
+    color: var(--blue);
+    font-size: 10px;
+    font-style: italic;
 }
 
-.btn-quick-scan:hover:not(:disabled) {
-    border-color: var(--blue);
-    background: #25364b;
-    color: #fff;
+/* ------------------------------------------------------- Project details */
+.proj-details {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 1px;
+    padding: 3px 8px 4px 8px;
+    background: #1b1b1b;
+    border-bottom: 1px solid #2a2a2a;
 }
 
-/* ---------------------------------------------------------------- Navigation Tabs */
+.detail-row {
+    display: block;
+    flex-shrink: 0;
+    min-height: 13px;
+    font-size: 9px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.detail-row.mono {
+    font-family: Consolas, "Courier New", monospace;
+}
+
+.detail-row.dim {
+    color: #7f7f7f;
+}
+
+.version {
+    color: #7f7f7f;
+}
+
+/* -------------------------------------------------------------- Tabs */
 .tabs-bar {
     display: flex;
+    flex-shrink: 0;
     flex-wrap: wrap;
-    gap: 3px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--line);
+    align-items: flex-end;
+    gap: 1px;
+    padding: 0 6px;
+    border-bottom: 1px solid #2f2f2f;
 }
 
 .tab-btn {
-    -webkit-appearance: none;
-    appearance: none;
-    outline: none;
-    padding: 4px 8px;
-    border: 1px solid transparent;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--text-dim);
-    font: inherit;
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.15s ease;
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: 4px;
+    padding: 4px 7px;
+    border-bottom: 2px solid transparent;
+    color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 0.15s ease;
 }
 
 .tab-btn:hover {
     color: var(--text);
-    background: var(--surface);
 }
 
 .tab-btn.is-active {
-    color: var(--text);
-    background: var(--surface-2);
-    border-color: var(--line);
+    color: #e8e8e8;
+    font-weight: 600;
+    border-bottom-color: var(--blue);
 }
 
 .tab-badge {
-    margin-left: 4px;
     color: var(--yellow);
-    background: transparent;
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 700;
-    padding: 0;
-    border-radius: 0;
 }
 
 .tab-pane {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    flex-grow: 1;
+    min-height: 0;
+    gap: 4px;
+    padding: 4px 0 0 0;
+    overflow: hidden;
 }
 
-/* ----------------------------------------------------------------- Actions & Buttons */
-.actions-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-button, .btn {
+/* ----------------------------------------------------------- Buttons */
+/*
+ * Общий вид - только у .btn. Пока он висел на самом теге button, правило
+ * button:hover было специфичнее, чем .proj-toggle:hover или .col:hover, и
+ * заголовки таблицы со строкой проекта получали синюю кнопочную подсветку.
+ * Каждая кнопка, которую создаёт main.js, несёт класс btn.
+ */
+button {
     -webkit-appearance: none;
     appearance: none;
     outline: none;
-    border-radius: 3px;
-    border: 1px solid var(--line);
-    background: var(--surface-2);
-    color: var(--text);
-    font: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    padding: 8px 12px;
+    font-family: inherit;
     cursor: pointer;
-    transition: all 0.15s ease;
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
 }
 
-button:hover:not(:disabled), .btn:hover:not(:disabled) {
-    border-color: var(--blue);
-    color: #fff;
-    background: #253347;
-}
-
-button:active:not(:disabled), .btn:active:not(:disabled) {
-    background: #1c2736;
-}
-
-button:disabled, .btn:disabled {
+button:disabled {
     opacity: 0.4;
     cursor: default;
 }
 
-.btn-primary {
-    border-color: var(--line);
+.btn {
+    border-radius: 3px;
+    border: 1px solid var(--line);
     background: var(--surface-2);
     color: var(--text);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 4px 9px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
 }
 
-.btn-primary:hover:not(:disabled) {
+.btn:hover:not(:disabled) {
     border-color: var(--blue);
     color: #fff;
     background: #253347;
 }
 
-.btn-ae {
-    border-color: #2d5885;
-    background: #182b40;
-    color: #70b8ff;
+.btn:active:not(:disabled) {
+    background: #1c2736;
 }
 
-.btn-ae:hover:not(:disabled) {
-    border-color: #4a8ee0;
-    background: #223f60;
+/* Одна явная главная кнопка на вкладку: её видно, не читая подписей. */
+.btn-primary {
+    border-color: #3f7cb8;
+    background: #2f6fb0;
     color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+    border-color: #5a9bdb;
+    background: #3b81c7;
+    color: #ffffff;
+}
+
+.btn-primary:disabled {
+    border-color: var(--line);
+    background: var(--surface-2);
+    color: var(--text-dim);
 }
 
 .btn-unused {
@@ -377,84 +353,51 @@ button:disabled, .btn:disabled {
 }
 
 .btn-unused:hover:not(:disabled) {
-    border-color: #d8a13a;
+    border-color: var(--yellow);
     background: #3b2f18;
     color: #ffffff;
-    box-shadow: 0 0 8px rgba(216, 161, 58, 0.25);
 }
 
-.btn-mini {
-    padding: 2px 7px;
-    font-size: 9px;
-    border-radius: 2px;
-    flex-shrink: 0;
-    line-height: 1.3;
-}
-
-.btn-relink-item {
+.btn-ae, .btn-relink-item {
     border-color: #2d5885;
     background: #182b40;
     color: #70b8ff;
 }
 
-.btn-relink-item:hover:not(:disabled) {
+.btn-ae:hover:not(:disabled), .btn-relink-item:hover:not(:disabled) {
     border-color: #4a8ee0;
     background: #223f60;
     color: #ffffff;
 }
 
 .btn-warn {
-    border-color: #5c2d2d !important;
-    color: var(--red) !important;
-    background: var(--surface-2) !important;
+    border-color: #5c2d2d;
+    color: var(--red);
+    background: var(--surface-2);
 }
 
 .btn-warn:hover:not(:disabled) {
-    border-color: var(--red) !important;
-    color: #fff !important;
-    background: #3a2323 !important;
+    border-color: var(--red);
+    color: #fff;
+    background: #3a2323;
 }
 
-.btn-icon {
-    font-size: 12px;
-    line-height: 1;
-    display: inline-block;
-    vertical-align: middle;
+.btn-mini {
+    padding: 1px 6px;
+    font-size: 9px;
+    border-radius: 2px;
+    flex-shrink: 0;
+    line-height: 1.3;
 }
 
-.scan-indicator {
-    color: var(--blue);
-    font-size: 11px;
-    font-style: italic;
-}
-
-/* ------------------------------------------------------------------- Stats Bar */
-.stats-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.stat-pill {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 3px;
-    padding: 3px 8px;
-    font-size: 11px;
-    color: var(--text-dim);
-}
-
-.stat-num {
-    font-weight: 600;
-    color: var(--text);
-    margin-right: 3px;
-}
-
-/* --------------------------------------------------------------------- Banners */
+/* --------------------------------------------------------------- Banners */
 .alert-banner {
-    padding: 8px 10px;
+    display: block;
+    flex-shrink: 0;
+    margin: 0 6px;
+    padding: 5px 7px;
     border-radius: 3px;
-    font-size: 11px;
+    font-size: 10px;
     line-height: 1.4;
     border: 1px solid var(--line);
 }
@@ -468,7 +411,7 @@ button:disabled, .btn:disabled {
 .alert-warn {
     background: #382e1c;
     border-color: #5a4620;
-    color: var(--yellow);
+    color: #e3b355;
 }
 
 .alert-ae {
@@ -489,207 +432,290 @@ button:disabled, .btn:disabled {
     color: #f78f8f;
 }
 
-/* --------------------------------------------------------------- Items Section */
-.items-section {
+/* ------------------------------------------------------------ Table head */
+.table-head {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    flex-grow: 1;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 5px;
+    min-height: 18px;
+    padding: 2px 8px;
+    background: #232323;
+    border-top: 1px solid #2a2a2a;
+    border-bottom: 1px solid var(--line);
 }
 
-.section-title {
+.col {
+    display: flex;
+    align-items: center;
+    gap: 3px;
     color: var(--text-dim);
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 9px;
+    font-weight: 700;
     letter-spacing: 0.1em;
-    padding: 2px 0;
-    text-transform: uppercase;
+    white-space: nowrap;
+    cursor: pointer;
 }
 
-.items-list, .duplicates-list {
+.table-head .col:hover {
+    color: #e8e8e8;
+}
+
+.col.is-sorted {
+    color: #e8e8e8;
+}
+
+.col-name {
+    flex-grow: 1;
+    min-width: 0;
+    justify-content: flex-start;
+    overflow: hidden;
+}
+
+.col-bin {
+    width: 62px;
+    flex-shrink: 0;
+    justify-content: flex-start;
+    overflow: hidden;
+}
+
+.col-status {
+    width: 66px;
+    flex-shrink: 0;
+    justify-content: flex-end;
+}
+
+.col-static {
+    flex-grow: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+    display: block;
+    color: var(--text-dim);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+}
+
+.sort-mark {
+    font-size: 8px;
+    color: var(--blue);
+}
+
+.media-view-count {
+    flex-shrink: 0;
+    color: #808080;
+    font-size: 9px;
+}
+
+.filter-select {
+    flex-shrink: 0;
+    width: 74px;
+    background-color: #272727;
+    color: #cccccc;
+    border: 1px solid #444444;
+    border-radius: 2px;
+    padding: 1px 3px;
+    font-family: inherit;
+    font-size: 9px;
+}
+
+/* --------------------------------------------------------- Items as table */
+.items-list, .duplicates-list, .order-tree {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-height: 480px;
+    flex-grow: 1;
+    min-height: 44px;
     overflow-y: auto;
-    padding-right: 2px;
+    overflow-x: hidden;
+}
+
+.duplicates-list, .order-tree {
+    gap: 5px;
+    padding: 0 6px 6px 6px;
 }
 
 .empty-state {
-    padding: 20px 14px;
+    display: block;
+    flex-shrink: 0;
+    margin: 6px;
+    padding: 12px 10px;
     text-align: center;
     color: var(--text-dim);
     border: 1px dashed var(--line);
     border-radius: 3px;
     background: var(--surface);
-    font-size: 11px;
+    font-size: 10px;
     line-height: 1.5;
 }
 
-.media-item-card {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 3px;
-    padding: 6px 8px;
+/*
+ * UXP не раскладывает детей блочного контейнера потоком сверху вниз: без
+ * явной колонки они рисуются друг поверх друга, а контейнер схлопывается в
+ * высоту одной строки. Поэтому каждый контейнер - flex-колонка, а каждая
+ * строка объявляет свой display и минимальную высоту.
+ */
+.media-row {
     display: flex;
-    flex-direction: column;
-    gap: 3px;
-    transition: all 0.15s ease;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 5px;
+    min-height: var(--row-h);
+    padding: 2px 8px 2px 6px;
+    border-left: 2px solid transparent;
+    background: var(--bg);
     cursor: pointer;
-    user-select: none;
 }
 
-.media-item-card:hover {
-    border-color: var(--blue);
-    background: var(--surface-2);
-    box-shadow: 0 0 6px rgba(0, 115, 230, 0.18);
+.media-row.is-odd {
+    background: #212121;
 }
 
-.media-item-card:active {
-    background: var(--surface);
-    border-color: var(--accent);
+.media-row:hover {
+    background: #26323e;
 }
 
-.item-top {
+/* Тип файла - цветом полоски слева: ширина колонок от этого не зависит. */
+.media-row.media-video { border-left-color: #5b8fd0; }
+.media-row.media-audio { border-left-color: #4fc3a1; }
+.media-row.media-image { border-left-color: #c58cf0; }
+.media-row.media-sequence { border-left-color: #e07fd0; }
+.media-row.media-other { border-left-color: #6c6c6c; }
+
+.cell-name {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
+    flex-grow: 1;
+    min-width: 0;
+    overflow: hidden;
 }
 
-.media-view-controls { display: flex; flex-wrap: wrap; align-items: center; margin: 6px 0; }
-.media-view-controls select { flex: 1 1 130px; min-width: 0; margin: 0 5px 4px 0; background-color: #272727; color: #ccc; border: 1px solid #444; border-radius: 3px; padding: 4px; font-size: 11px; }
-.media-view-count { color: #999; font-size: 11px; }
-.media-group-heading { flex-shrink: 0; padding: 6px 8px; background-color: #1e1e1e; color: #aaa; font-size: 11px; }
-.media-type-label { font-size: 10px; color: #aaa; }
-.media-item-card.media-video { background-color: #272727; }
-.media-item-card.media-image { background-color: #2b2b2b; }
-.media-item-card.media-audio { background-color: #242424; }
-.media-item-card.media-sequence { background-color: #303030; }
-.media-item-card.media-other { background-color: #262626; }
-.media-item-card.in-bin { border-left: 2px solid #4b4b4b; }
-
-.item-name {
-    font-weight: 600;
-    color: var(--text);
-    flex-grow: 1;
+.row-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 11px;
+    color: var(--text);
 }
 
-.status-badge-loc {
-    font-size: 9px;
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 2px;
-    letter-spacing: 0.03em;
+/* Файл вне таймлайна не выделяют отдельной плашкой: он просто тусклее. */
+.media-row.is-offtimeline .row-name {
+    color: #8f8f8f;
+}
+
+.row-prx {
     flex-shrink: 0;
-}
-
-.status-badge-loc.internal {
-    background: #203823;
-    border: 1px solid #33552f;
-    color: var(--green);
-}
-
-.status-badge-loc.external {
-    background: #382e1c;
-    border: 1px solid #5a4620;
-    color: var(--yellow);
-}
-
-.status-badge-loc.ae-protected {
-    background: #1e334a;
-    border: 1px solid #2d5885;
-    color: #70b8ff;
-}
-
-.status-badge-loc.shared {
-    background: #203d36;
-    border: 1px solid #2c6356;
-    color: #5ce6be;
-}
-
-.status-badge-loc.timeline-used {
-    background: #153238;
-    border: 1px solid #225a66;
-    color: #4dd0e1;
-}
-
-.status-badge-loc.timeline-unused {
-    background: #24272c;
-    border: 1px solid #3a3f47;
-    color: var(--text-dim);
-}
-
-.class-badge {
-    font-size: 9px;
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 2px;
-    border: 1px solid var(--line);
-    background: var(--surface-2);
-    color: var(--text-dim);
-    text-transform: uppercase;
-    flex-shrink: 0;
-}
-
-.class-badge.clip { border-color: #2f4560; color: var(--blue); background: #192736; }
-.class-badge.sequence { border-color: #4a2c5a; color: #d08cff; background: #2a1b33; }
-.class-badge.offline { border-color: #5c2d2d; color: var(--red); background: #3a2323; }
-.class-badge.generated { border-color: #484b25; color: #c4d955; background: #272a18; }
-.class-badge.multicam { border-color: #254a48; color: #5ce6dc; background: #182827; }
-.class-badge.merged { border-color: #5a4620; color: var(--yellow); background: #382e1c; }
-
-.proxy-badge {
-    font-size: 9px;
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 2px;
-    background: #192736;
-    border: 1px solid #2f4560;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
     color: var(--blue);
+}
+
+.cell-bin {
+    display: block;
+    width: 62px;
     flex-shrink: 0;
-}
-
-.item-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-}
-
-.item-bin {
-    font-size: 10px;
-    color: var(--text-dim);
-}
-
-.item-path {
     font-family: Consolas, "Courier New", monospace;
-    font-size: 10px;
-    color: var(--text-dim);
+    font-size: 9px;
+    color: #808080;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-/* ------------------------------------------------------------ Duplicates Tab */
+.cell-status {
+    display: block;
+    width: 66px;
+    flex-shrink: 0;
+    text-align: right;
+    font-size: 9px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cell-mark {
+    display: block;
+    width: 14px;
+    flex-shrink: 0;
+    text-align: center;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+/* Состояние различается знаком, а не только цветом: красный и зелёный
+ * кружки на 220 px неотличимы для части владельцев. */
+.state-internal { color: #6fbf68; }
+.state-external { color: #e3b355; }
+.state-ae { color: #70b8ff; }
+.state-offline { color: #e08585; }
+.state-sequence { color: #d08cff; }
+.state-generated { color: #c4d955; }
+.state-role { color: #e3b355; }
+
+/*
+ * Селект в UXP — виджет с собственной высотой около 30 px, он один делает
+ * строку вдвое выше остальных. Поэтому он стоит только там, где панель
+ * действительно спрашивает тип звука; у разобранного файла роль показана
+ * текстом, щелчок по нему возвращает селект.
+ */
+.role-text {
+    display: block;
+    flex-shrink: 0;
+    font-size: 9px;
+    color: #8fa9c8;
+    cursor: pointer;
+}
+
+.role-text:hover {
+    color: #ffffff;
+}
+
+.role-select {
+    flex-shrink: 0;
+    width: 72px;
+    background-color: #272727;
+    color: #cccccc;
+    border: 1px solid #444444;
+    border-radius: 2px;
+    padding: 0 2px;
+    font-family: inherit;
+    font-size: 9px;
+}
+
+.row-relink {
+    flex-shrink: 0;
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 1.4;
+    border-radius: 2px;
+}
+
+/* ------------------------------------------------------------ Duplicates */
 .duplicates-progress-box {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 5px;
+    margin: 0 6px;
+    padding: 6px 8px;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 3px;
-    padding: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
 }
 
 .duplicates-progress-stats {
+    display: block;
+    min-height: 13px;
     font-size: 10px;
     color: var(--text-dim);
 }
 
 .duplicates-progress-bar {
+    display: block;
     height: 4px;
     background: var(--surface-2);
     border-radius: 2px;
@@ -697,59 +723,74 @@ button:disabled, .btn:disabled {
 }
 
 .duplicates-progress-fill {
+    display: block;
     height: 100%;
     background: var(--blue);
     transition: width 0.2s;
 }
 
 .duplicates-summary {
-    font-size: 11px;
+    display: block;
+    flex-shrink: 0;
+    min-height: 14px;
+    margin: 0 8px;
+    font-size: 10px;
     font-weight: 600;
-    color: var(--green);
-    padding: 4px 0;
+    color: #7cc975;
 }
 
 .duplicate-group {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 5px;
+    padding: 6px 8px;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 3px;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
 }
 
 .duplicate-group-head {
     display: flex;
+    flex-shrink: 0;
+    min-height: 15px;
     justify-content: space-between;
     align-items: center;
+    gap: 6px;
 }
 
 .duplicate-group-title {
     font-weight: 600;
     color: var(--text);
-    font-size: 11px;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .duplicate-group-reclaim {
-    color: var(--green);
+    flex-shrink: 0;
+    color: #7cc975;
     font-weight: 600;
-    font-size: 11px;
+    font-size: 10px;
 }
 
 .duplicate-group-rec {
-    font-size: 10px;
+    display: block;
+    min-height: 13px;
+    font-size: 9px;
     color: var(--text-dim);
 }
 
 .duplicate-file-row {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 2px;
+    padding: 4px 6px;
     background: var(--surface-2);
     border: 1px solid var(--line);
     border-radius: 3px;
-    padding: 5px 7px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
 }
 
 .duplicate-file-row.is-canonical {
@@ -759,8 +800,10 @@ button:disabled, .btn:disabled {
 
 .duplicate-file-top {
     display: flex;
+    flex-shrink: 0;
+    min-height: 15px;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
 }
 
 .duplicate-file-top input[type="radio"] {
@@ -769,53 +812,60 @@ button:disabled, .btn:disabled {
 }
 
 .canonical-badge {
+    flex-shrink: 0;
     background: #203823;
     border: 1px solid #33552f;
-    color: var(--green);
+    color: #7cc975;
     font-size: 9px;
     font-weight: 600;
-    padding: 1px 5px;
+    padding: 1px 4px;
     border-radius: 2px;
 }
 
 .duplicate-file-path {
+    display: block;
     font-family: Consolas, "Courier New", monospace;
-    font-size: 10px;
+    font-size: 9px;
     color: var(--text-dim);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     flex-grow: 1;
+    min-width: 0;
 }
 
 .duplicate-group-actions {
     display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: 5px;
     justify-content: flex-end;
-    padding-top: 4px;
+    padding-top: 3px;
 }
 
-/* ------------------------------------------------------------------- Log Tab */
+/* --------------------------------------------------------------- Log tab */
 .log-box {
+    display: block;
+    flex-grow: 1;
+    min-height: 120px;
+    margin: 0 6px 6px 6px;
+    padding: 6px;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 3px;
-    padding: 8px;
     font-family: Consolas, "Courier New", monospace;
-    font-size: 12px;
+    font-size: 11px;
     color: var(--text-dim);
-    height: 420px;
-    min-height: 180px;
     overflow-x: hidden;
     overflow-y: auto;
-    display: block;
 }
 
 .log-line {
     display: block;
     flex-shrink: 0;
     min-height: 22px;
-    padding: 5px 0;
-    margin-bottom: 3px;
+    padding: 4px 0;
+    margin-bottom: 2px;
     border-bottom: 1px solid var(--line);
     white-space: pre-wrap;
     overflow-wrap: break-word;
@@ -827,27 +877,20 @@ button:disabled, .btn:disabled {
 
 .log-line.neutral { color: var(--text-dim); }
 .log-line.work { color: var(--blue); }
-.log-line.good { color: var(--green); }
-.log-line.bad { color: var(--red); }
-.log-line.warn { color: var(--yellow); }
+.log-line.good { color: #7cc975; }
+.log-line.bad { color: #f78f8f; }
+.log-line.warn { color: #e3b355; }
 
-/* ----------------------------------------------------------- Order Tab */
+/* ------------------------------------------------------------- Order tab */
 .order-option {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
+    min-height: 16px;
+    padding: 0 8px;
     color: var(--text-dim);
-    font-size: 11px;
-    padding: 2px 0;
-}
-
-.order-tree {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-height: 480px;
-    overflow-y: auto;
-    padding-right: 2px;
+    font-size: 10px;
 }
 
 .order-summary {
@@ -856,18 +899,10 @@ button:disabled, .btn:disabled {
     min-height: 16px;
     line-height: 16px;
     color: var(--text-dim);
-    font-size: 11px;
-    padding: 2px 0 4px 0;
+    font-size: 10px;
+    padding: 2px 0;
 }
 
-/*
- * UXP не раскладывает детей блочного контейнера потоком сверху вниз: без
- * явной колонки они рисуются друг поверх друга, а сам контейнер схлопывается
- * в высоту одной строки. Так и выглядел план раскладки на живой панели.
- * Поэтому каждый контейнер здесь — flex-колонка, а каждая строка объявляет
- * свой display и минимальную высоту, как это делают .media-item-card и
- * .log-line, которые рисуются верно с самого начала.
- */
 .order-group {
     display: flex;
     flex-direction: column;
@@ -876,7 +911,7 @@ button:disabled, .btn:disabled {
     border: 1px solid var(--line);
     border-left: 2px solid var(--blue);
     border-radius: 3px;
-    padding: 6px 8px;
+    padding: 5px 7px;
 }
 
 .order-group-shared { border-left-color: var(--yellow); }
@@ -888,9 +923,9 @@ button:disabled, .btn:disabled {
     min-height: 16px;
     line-height: 16px;
     color: var(--text);
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 600;
-    padding-bottom: 4px;
+    padding-bottom: 3px;
     overflow-wrap: break-word;
     word-break: break-all;
 }
@@ -899,7 +934,7 @@ button:disabled, .btn:disabled {
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
-    padding: 2px 0 4px 8px;
+    padding: 2px 0 3px 8px;
 }
 
 .order-bin-head {
@@ -908,7 +943,7 @@ button:disabled, .btn:disabled {
     min-height: 15px;
     line-height: 15px;
     color: var(--text-dim);
-    font-size: 10px;
+    font-size: 9px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
 }
@@ -919,7 +954,7 @@ button:disabled, .btn:disabled {
     min-height: 16px;
     line-height: 16px;
     color: var(--text-dim);
-    font-size: 11px;
+    font-size: 10px;
     padding: 1px 0 1px 8px;
     overflow-wrap: break-word;
     word-break: break-all;
@@ -927,3 +962,114 @@ button:disabled, .btn:disabled {
 
 .order-item-move { color: var(--text); }
 .order-item-more { color: var(--grey); font-style: italic; }
+
+/* ---------------------------------------------------------------- Footbar */
+.footbar {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    background: #232323;
+    border-top: 1px solid var(--line);
+}
+
+.footbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-height: 26px;
+    padding: 3px 8px;
+}
+
+.foot-stats {
+    display: block;
+    flex-grow: 1;
+    min-width: 60px;
+    font-size: 10px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stat-num {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.stat-num.stat-bad {
+    color: #e08585;
+}
+
+/* ------------------------------------------------------------- More menu */
+.more-menu {
+    position: absolute;
+    right: 8px;
+    bottom: 30px;
+    display: flex;
+    flex-direction: column;
+    min-width: 140px;
+    padding: 3px;
+    background: #2a2a2a;
+    border: 1px solid #4a4a4a;
+    border-radius: 3px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.menu-item {
+    display: block;
+    flex-shrink: 0;
+    min-height: 22px;
+    width: 100%;
+    padding: 4px 8px;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled) {
+    background: #35475c;
+    color: #ffffff;
+    border: none;
+}
+
+/* ----------------------------------------------------------- Narrow panel */
+/*
+ * Ширина панели в доке Premiere доходит до 200 px. Колонки папки и статуса
+ * уходят первыми: имя файла и знак состояния важнее. Подпись неактивной
+ * вкладки прячется, иконка остаётся.
+ */
+.is-narrow .col-bin,
+.is-narrow .cell-bin,
+.is-narrow .col-status,
+.is-narrow .cell-status {
+    display: none;
+}
+
+.is-narrow .tab-btn {
+    padding: 4px 4px;
+    font-size: 10px;
+}
+
+.is-narrow .role-select {
+    width: 56px;
+}
+
+.is-narrow .role-text {
+    display: none;
+}
+
+.is-narrow .filter-select {
+    width: 58px;
+}
+
+.is-narrow .media-view-count {
+    display: none;
+}

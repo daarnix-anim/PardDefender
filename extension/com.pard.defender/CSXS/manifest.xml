@@ -2,10 +2,10 @@
 <!-- @map role: Манифест CEP: версия, поддерживаемые версии AE, включение Node и геометрия панели.  @map status: ready  @map layer: config -->
 <ExtensionManifest Version="7.0"
     ExtensionBundleId="com.pard.defender"
-    ExtensionBundleVersion="2.4.0"
+    ExtensionBundleVersion="2.4.1"
     ExtensionBundleName="PardDefender">
     <ExtensionList>
-        <Extension Id="com.pard.defender.panel" Version="2.4.0" />
+        <Extension Id="com.pard.defender.panel" Version="2.4.1" />
     </ExtensionList>
     <ExecutionEnvironment>
         <HostList>

@@ -1,8 +1,17 @@
 <!DOCTYPE html>
 <!--
-  @map role: Разметка UXP-панели для Premiere Pro: вкладки Защита, Дубликаты, Порядок и Журнал.
+  @map role: Разметка UXP-панели для Premiere Pro: строка проекта, вкладки Защита, Дубликаты, Порядок и Журнал, таблица элементов и закреплённый подвал с главным действием.
   @map status: ready
   @map layer: ui
+
+  Почему шапка, вкладки и заголовки таблицы — это div, а не button: UXP рисует
+  <button> собственным виджетом и перекрывает авторские background, border и
+  padding. На живой панели Premiere из-за этого имя проекта, вкладки и
+  заголовки колонок выглядели одинаковыми серыми «таблетками». Кнопками
+  остались только настоящие действия, которым нужно состояние disabled.
+
+  Почему иконки — знаки, а не <svg>: встроенный SVG в панели Premiere не
+  отрисовался вообще, кнопки вышли пустыми кружками. Знаки шрифта рисуются.
 -->
 <html lang="ru">
 <head>
@@ -12,41 +21,31 @@
 </head>
 <body>
     <div id="app" class="panel-root">
-        <header class="head">
-            <div class="brand-group">
-                <svg class="logo-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
-                <span class="brand">PardDefender</span>
-                <span class="version" id="version">v2.4.0</span>
+        <!-- Строка проекта: имя, состояние и два частых действия.
+             Детали (путь, GUID, версия) раскрываются по щелчку по имени. -->
+        <header class="titlebar">
+            <div id="btn-details" class="proj-toggle" title="Показать путь рабочей папки, GUID проекта и версию">
+                <span class="caret" id="caret-details">&#9656;</span>
+                <span class="proj-name" id="proj-title">—</span>
             </div>
-            <button id="btn-pause-ui" class="btn btn-mini btn-pause-toggle" title="Приостановить фоновое сканирование; начатая защита завершится">⏸ Пауза</button>
-            <button id="btn-scan" class="btn btn-mini" title="Повторно проверить файлы и ссылки проекта">↻ Сканировать проект</button>
-            <span class="host-badge">Premiere Pro UXP</span>
+            <span class="status-badge" id="proj-status">—</span>
+            <span id="scan-indicator" class="scan-indicator" hidden>Выполняется…</span>
+            <button type="button" id="btn-scan" class="icon-btn" title="Повторно проверить файлы и ссылки проекта">&#8635;</button>
+            <button type="button" id="btn-pause-ui" class="icon-btn pause-toggle" title="Приостановить фоновое сканирование; начатая защита завершится">&#9208;</button>
         </header>
 
-        <section class="project-card" id="project-card">
-            <div class="card-row">
-                <span class="label">Проект:</span>
-                <span class="val bold" id="proj-title">—</span>
-                <span class="status-badge" id="proj-status">—</span>
-            </div>
-            <div class="card-row">
-                <span class="label">Рабочая папка:</span>
-                <span class="val mono" id="proj-workspace" title="">—</span>
-            </div>
-            <div class="card-row">
-                <span class="label">GUID проекта:</span>
-                <span class="val mono small" id="proj-guid">—</span>
-            </div>
+        <section class="proj-details" id="proj-details" hidden>
+            <div class="detail-row mono" id="proj-workspace" title="">—</div>
+            <div class="detail-row mono dim">GUID <span id="proj-guid">—</span></div>
+            <div class="detail-row dim">Элементов проекта: <span id="items-count">0</span> · <span class="version" id="version">v2.4.1</span></div>
         </section>
 
         <!-- Navigation Tabs -->
         <nav class="tabs-bar" id="tabs">
-            <button class="tab-btn is-active" data-tab="protect" id="tab-protect">ЗАЩИТА</button>
-            <button class="tab-btn" data-tab="duplicates" id="tab-duplicates">ДУБЛИКАТЫ<span class="tab-badge" id="badge-duplicates" hidden>0</span></button>
-            <button class="tab-btn" data-tab="order" id="tab-order">ПОРЯДОК</button>
-            <button class="tab-btn" data-tab="log" id="tab-log">ЖУРНАЛ</button>
+            <div class="tab-btn is-active" data-tab="protect" id="tab-protect">Защита</div>
+            <div class="tab-btn" data-tab="duplicates" id="tab-duplicates">Дубликаты<span class="tab-badge" id="badge-duplicates" hidden>0</span></div>
+            <div class="tab-btn" data-tab="order" id="tab-order">Порядок</div>
+            <div class="tab-btn" data-tab="log" id="tab-log">Журнал</div>
         </nav>
 
         <div id="banner-no-project" class="alert-banner alert-info" hidden>
@@ -63,55 +62,32 @@
 
         <!-- TAB: PROTECT -->
         <div class="tab-pane is-active" id="pane-protect">
-            <div class="actions-bar">
-                <button id="btn-protect" class="btn btn-primary">ЗАЩИТИТЬ СЕЙЧАС</button>
-                <button id="btn-sort-unused" class="btn btn-unused" title="Сортировать неиспользуемые вне таймлайна файлы в папку unused">📁 В ПАПКУ UNUSED</button>
-                <button id="btn-relink-ae" class="btn btn-ae" hidden>ПЕРЕЛИНКОВАТЬ НА МЕДИА AE</button>
-                <span id="scan-indicator" class="scan-indicator" hidden>Выполняется…</span>
-            </div>
-
             <div id="banner-protect-status" class="alert-banner alert-info" hidden></div>
             <div id="banner-ae-detected" class="alert-banner alert-ae" hidden></div>
 
-            <section class="stats-bar" id="stats-bar">
-                <div class="stat-pill"><span class="stat-num" id="stat-clips">0</span> клипов</div>
-                <div class="stat-pill"><span class="stat-num" id="stat-seqs">0</span> секвенций</div>
-                <div class="stat-pill"><span class="stat-num" id="stat-offline">0</span> offline</div>
-                <div class="stat-pill"><span class="stat-num" id="stat-gen">0</span> generated</div>
-            </section>
-
-            <section class="items-section">
-                <div class="section-title">Элементы проекта (<span id="items-count">0</span>)</div>
-                <div class="media-view-controls">
-                    <select id="items-filter" title="Тип медиа — только отображение" aria-label="Тип медиа">
-                        <option value="all">Все типы</option>
-                        <option value="video">Видео</option>
-                        <option value="image">Изображения</option>
-                        <option value="audio">Аудио</option>
-                        <option value="sequence">Секвенции</option>
-                        <option value="other">Другие</option>
-                    </select>
-                    <select id="items-group" aria-label="Группировка медиа">
-                        <option value="none">Без группировки</option>
-                        <option value="type">По типу</option>
-                        <option value="format">По формату</option>
-                        <option value="bin">По папке проекта</option>
-                        <option value="name">По имени А–Я</option>
-                    </select>
-                    <span class="media-view-count" id="items-visible"></span>
-                </div>
-                <div class="items-list" id="items-list">
-                    <div class="empty-state" id="empty-state">Нет данных аудита. Нажмите «СКАНИРОВАТЬ ПРОЕКТ».</div>
-                </div>
-            </section>
+            <!-- Шапка таблицы: щелчок по заголовку сортирует, поэтому отдельный
+                 селект группировки не нужен. Фильтр по типу — справа. -->
+            <div class="table-head" id="table-head">
+                <div class="col col-name" id="sort-name" data-sort="name" title="Сортировать по имени; третий щелчок возвращает порядок проекта">ИМЯ<span class="sort-mark" id="mark-name"></span></div>
+                <div class="col col-bin" id="sort-bin" data-sort="bin" title="Сортировать по папке панели проекта; третий щелчок возвращает порядок проекта">ПАПКА<span class="sort-mark" id="mark-bin"></span></div>
+                <div class="col col-status" id="sort-status" data-sort="status" title="Сортировать по состоянию файла; третий щелчок возвращает порядок проекта">СТАТУС<span class="sort-mark" id="mark-status"></span></div>
+                <span class="media-view-count" id="items-visible"></span>
+                <select id="items-filter" class="filter-select" title="Тип медиа — только отображение" aria-label="Тип медиа">
+                    <option value="all">Все типы</option>
+                    <option value="video">Видео</option>
+                    <option value="image">Изображения</option>
+                    <option value="audio">Аудио</option>
+                    <option value="sequence">Секвенции</option>
+                    <option value="other">Другие</option>
+                </select>
+            </div>
+            <div class="items-list" id="items-list">
+                <div class="empty-state" id="empty-state">Нет данных аудита. Нажмите кнопку сканирования в строке проекта.</div>
+            </div>
         </div>
 
         <!-- TAB: DUPLICATES -->
         <div class="tab-pane" id="pane-duplicates" hidden>
-            <div class="actions-bar">
-                <button id="btn-scan-duplicates" class="btn btn-primary"><span class="btn-icon">⌕</span> НАЙТИ ДУБЛИКАТЫ</button>
-            </div>
-
             <div class="duplicates-progress-box" id="duplicates-progress-box" hidden>
                 <div class="duplicates-progress-stats" id="duplicates-progress-stats">Сканирование…</div>
                 <div class="duplicates-progress-bar"><div class="duplicates-progress-fill" id="duplicates-progress-fill" style="width: 0%"></div></div>
@@ -119,41 +95,67 @@
 
             <div class="duplicates-summary" id="duplicates-summary" hidden></div>
 
-            <section class="items-section">
-                <div class="duplicates-list" id="duplicates-list">
-                    <div class="empty-state">Нажмите «НАЙТИ ДУБЛИКАТЫ» для проверки всей библиотеки проекта и её папок. Использование сверяется по всем таймлайнам; защищённый файл After Effects становится основным после проверки содержимого.</div>
-                </div>
-            </section>
+            <div class="duplicates-list" id="duplicates-list">
+                <div class="empty-state">Нажмите «Найти дубликаты» в подвале панели для проверки всей библиотеки проекта и её папок. Использование сверяется по всем таймлайнам; защищённый файл After Effects становится основным после проверки содержимого.</div>
+            </div>
         </div>
 
         <!-- TAB: ORDER (раскладка панели проекта по папкам) -->
         <div class="tab-pane" id="pane-order" hidden>
-            <div class="actions-bar">
-                <button id="btn-plan-bins" class="btn btn-primary">ПОКАЗАТЬ ПЛАН</button>
-                <button id="btn-apply-bins" class="btn btn-unused" disabled title="Создать папки и переместить элементы проекта">📂 РАЗЛОЖИТЬ ПО ПАПКАМ</button>
-            </div>
+            <div id="banner-order-status" class="alert-banner alert-info" hidden></div>
 
             <label class="order-option">
                 <input type="checkbox" id="chk-keep-manual">
                 Не трогать папки, созданные вручную
             </label>
 
-            <div id="banner-order-status" class="alert-banner alert-info" hidden></div>
-
-            <section class="items-section">
-                <div class="section-title">Папка на каждую секвенцию, внутри — по типу файла (<span id="order-count">0</span>)</div>
-                <div class="order-tree" id="order-tree">
-                    <div class="empty-state">Нажмите «ПОКАЗАТЬ ПЛАН». Файлы каждой секвенции уедут в её папку, общие — в SHARED, не попавшие ни в одну секвенцию — в UNUSED. Файлы на диске не двигаются, элементы проекта не удаляются.</div>
-                </div>
-            </section>
+            <div class="table-head">
+                <span class="col-static">ПАПКА НА СЕКВЕНЦИЮ, ВНУТРИ ПО ТИПУ</span>
+                <span class="media-view-count" id="order-count">0</span>
+            </div>
+            <div class="order-tree" id="order-tree">
+                <div class="empty-state">Нажмите «Показать план» в подвале панели. Файлы каждой секвенции уедут в её папку, общие — в SHARED, не попавшие ни в одну секвенцию — в UNUSED. Файлы на диске не двигаются, элементы проекта не удаляются.</div>
+            </div>
         </div>
 
         <!-- TAB: LOG -->
         <div class="tab-pane" id="pane-log" hidden>
-            <div class="actions-bar">
-                <button id="btn-clear-log" class="btn btn-mini">Очистить экран журнала</button>
-            </div>
             <div class="log-box" id="log-box"></div>
+        </div>
+
+        <!-- Подвал: счётчики и главное действие активной вкладки. Он закреплён,
+             поэтому кнопка не уезжает при прокрутке списка на сотню файлов. -->
+        <footer class="footbar" id="footbar">
+            <div class="footbar-group" id="foot-protect">
+                <span class="foot-stats">
+                    <span class="stat-num" id="stat-clips">0</span> клипов ·
+                    <span class="stat-num" id="stat-seqs">0</span> секв. ·
+                    <span class="stat-num stat-bad" id="stat-offline">0</span> offline ·
+                    <span class="stat-num" id="stat-gen">0</span> gen
+                </span>
+                <button type="button" id="btn-protect" class="btn btn-primary" title="Скопировать внешние медиа в рабочую папку и перелинковать проект на проверенные копии">Защитить</button>
+                <button type="button" id="btn-more" class="btn btn-dots" title="Другие действия">&#8943;</button>
+            </div>
+            <div class="footbar-group" id="foot-duplicates" hidden>
+                <span class="foot-stats">Точные копии по SHA-256</span>
+                <button type="button" id="btn-scan-duplicates" class="btn btn-primary">Найти дубликаты</button>
+            </div>
+            <div class="footbar-group" id="foot-order" hidden>
+                <span class="foot-stats">Файлы на диске не двигаются</span>
+                <button type="button" id="btn-plan-bins" class="btn btn-primary">Показать план</button>
+                <button type="button" id="btn-apply-bins" class="btn btn-unused" disabled title="Создать папки и переместить элементы проекта">Разложить</button>
+            </div>
+            <div class="footbar-group" id="foot-log" hidden>
+                <span class="foot-stats">Полный журнал — в session.log рабочей папки</span>
+                <button type="button" id="btn-clear-log" class="btn">Очистить</button>
+            </div>
+        </footer>
+
+        <!-- Редкие действия вкладки «Защита». Кнопки те же самые, просто не
+             занимают место в подвале, пока их не позвали. -->
+        <div class="more-menu" id="menu-more" hidden>
+            <button type="button" id="btn-sort-unused" class="btn menu-item" title="Сортировать неиспользуемые вне таймлайна файлы в папку unused">В папку UNUSED</button>
+            <button type="button" id="btn-relink-ae" class="btn menu-item" hidden>Перелинковать на медиа AE</button>
         </div>
     </div>
 

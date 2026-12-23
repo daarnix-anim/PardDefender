@@ -154,7 +154,7 @@ var PardPremiereAdapter = (function () {
     }
 
     api.normalizePath = normalizePath;
-    api.pluginVersion = "2.4.0";
+    api.pluginVersion = "2.4.1";
 
     function stripSuffixes(stem) {
         if (!stem) return "";

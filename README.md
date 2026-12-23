@@ -1,5 +1,5 @@
 <!-- @map role: Полное описание продукта: поведение, структура папок, безопасность, метрики, ошибки, автообновление.  @map status: ready  @map layer: docs -->
-# PardDefender 2.3.4
+# PardDefender 2.4.1
 
 Мультихостовый комплекс для защиты, организации и синхронизации проектных медиафайлов:
 - **Adobe After Effects:** CEP-расширение (Node + Chromium) с ExtendScript хостом.
@@ -40,7 +40,7 @@ After Effects, открыть **Window → Extensions → PardDefender**.
 1. Установить **Adobe UXP Developer Tool (UDT)**.
 2. Нажать **Add Plugin** и выбрать манифест `premiere/com.pard.defender.uxp/manifest.json`.
 3. Запустить Premiere Pro 25.6 или новее.
-4. В UDT выбрать плагин и нажать **Load**. Панель появится в **Window → UXP Plugins → PardDefender** (в русской версии: **Окно → Подключаемые модули UXP → PardDefender**). Также можно запустить `INSTALL_DEV_WINDOWS.bat` или установить `release/PardDefender-2.3.4.ccx`.
+4. В UDT выбрать плагин и нажать **Load**. Панель появится в **Window → UXP Plugins → PardDefender** (в русской версии: **Окно → Подключаемые модули UXP → PardDefender**). Также можно запустить `INSTALL_DEV_WINDOWS.bat` или установить `release/PardDefender-2.4.1.ccx`.
 5. Для валидации пакета: `node tools/validate-uxp.js`.
 
 ---
@@ -292,11 +292,11 @@ Project
 
 ## Архитектура двух хостов
 
-PardDefender 2.3.4 разделяет логику между средами двух приложений:
+PardDefender 2.4.1 разделяет логику между средами двух приложений:
 
 ```
 extension/com.pard.defender/          ← Adobe After Effects (CEP 9.0+)
-├── CSXS/manifest.xml                 манифест пакета (версия 2.3.4)
+├── CSXS/manifest.xml                 манифест пакета (версия 2.4.1)
 ├── client/                           CEP + Node среда
 │   ├── index.html, styles.css        UI панели After Effects
 │   ├── copy-queue.js                 потоковая копия, .pdpart, SHA-256
@@ -307,13 +307,13 @@ extension/com.pard.defender/          ← Adobe After Effects (CEP 9.0+)
 │   ├── host-adapter.js               адаптер взаимодействия с ExtendScript
 │   └── main.js, disk-space.js, ...   оркестрация и сервисы
 └── host/                             ExtendScript (ES3 в After Effects)
-    ├── PardDefenderCore.jsx          JSON, пути, санитизация, версия 2.3.4
+    ├── PardDefenderCore.jsx          JSON, пути, санитизация, версия 2.4.1
     ├── PardDefenderPlan.jsx          рабочая папка, дерево композиций
     ├── PardDefenderAudit.jsx         JSON-отчёт аудита элементов
     └── PardDefenderApply.jsx         перелинковка и раскладка в панели
 
 premiere/com.pard.defender.uxp/       ← Adobe Premiere Pro (UXP, minVersion 25.6)
-├── manifest.json                     UXP Manifest v5 (версия 2.3.4)
+├── manifest.json                     UXP Manifest v5 (версия 2.4.1)
 ├── index.html, styles.css            UI панели Premiere Pro UXP
 ├── adapter.js                        официальный UXP-адаптер Premiere Pro 25.6+
 ├── copy-engine.js                    поблочное копирование через UXP fs + relink
@@ -1024,7 +1024,7 @@ node tools/validate-uxp.js    # валидация структуры UXP пла
 node tools/build-map.js --check # проверка актуальности карты проекта
 ```
 
-1926 проверок в 17 наборах, все — без необходимости запуска After Effects или Premiere Pro.
+1966 проверок в 17 наборах, все — без необходимости запуска After Effects или Premiere Pro.
 
 | Набор | Проверок | Что покрывает |
 |---|---|---|
@@ -1039,11 +1039,11 @@ node tools/build-map.js --check # проверка актуальности ка
 | `premiere-adapter.test.js` | 219 | аудит проектов Premiere Pro, классификация (clip, sequence, proxy, bin), обход вложенных папок через `FolderItem.cast`, UXP API |
 | `premiere-protection.test.js` | 120 | поблочное копирование UXP, вычисление хеша, консолидация клипов, запрет QE DOM |
 | `premiere-duplicates.test.js` | 32 | точные дубликаты в Premiere: индекс SHA-256, канонический файл, перелинковка без удаления |
-| `premiere-uxp-io.test.js` | 40 | файловый ввод-вывод UXP: `.pdpart`, сверка размера, отказы хранилища |
+| `premiere-uxp-io.test.js` | 43 | файловый ввод-вывод UXP: `.pdpart`, сверка размера, отказы хранилища |
 | `premiere-bin-organizer.test.js` | 145 | раскладка панели Premiere: классификация по типу, принадлежность секвенции, SHARED и UNUSED, ручные папки, транзакции, приведение к `FolderItem`, приёмник перемещения, отказы хоста и колоночная вёрстка плана |
 | `sync-coordinator.test.js` | 34 | межхостовая синхронизация: генерация интентов, доставка, отказ STALE_SOURCE |
 | `panel.test.js` | 310 | тестирование DOM панели AE: вкладки, кнопки, состояния, дисциплина перерисовки, CSS `hidden` |
-| `premiere-panel-protection.test.js` | 96 | панель Premiere: защита, вкладка «ПОРЯДОК», дисциплина перерисовки, отчёт о результате |
+| `premiere-panel-protection.test.js` | 133 | панель Premiere: защита, вкладка «ПОРЯДОК», дисциплина перерисовки, отчёт о результате |
 | `e2e-hardening.test.js` | 61 | сквозные интеграционные сценарии: матрицы сбоев, гонки блокировок, миграции данных |
 
 Набор `panel.test.js` — единственный, который **запускает саму панель**.

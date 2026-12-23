@@ -1,9 +1,10 @@
 /*
  * PardDefender - Premiere Pro UXP Plugin Main Controller
  *
- * @map role: UI-контроллер панели Premiere Pro UXP: вкладки «ЗАЩИТА», «ДУБЛИКАТЫ», «ПОРЯДОК»
- *           и «ЖУРНАЛ», копирование внешних медиа в workspace с перелинковкой, поиск
- *           дубликатов, раскладка панели проекта по папкам и журнал операций.
+ * @map role: UI-контроллер панели Premiere Pro UXP: вкладки «Защита», «Дубликаты», «Порядок»
+ *           и «Журнал», таблица элементов с сортировкой по шапке, узкий режим панели,
+ *           копирование внешних медиа в workspace с перелинковкой, поиск дубликатов,
+ *           раскладка панели проекта по папкам и журнал операций.
  * @map status: ready
  *
  * Strictly enforces zero deletions of original files and no removal of project items.
@@ -40,11 +41,26 @@
         itemsCount: document.getElementById("items-count"),
         itemsList: document.getElementById("items-list"),
         itemsFilter: document.getElementById("items-filter"),
-        itemsGroup: document.getElementById("items-group"),
         itemsVisible: document.getElementById("items-visible"),
+        sortName: document.getElementById("sort-name"),
+        sortBin: document.getElementById("sort-bin"),
+        sortStatus: document.getElementById("sort-status"),
+        markName: document.getElementById("mark-name"),
+        markBin: document.getElementById("mark-bin"),
+        markStatus: document.getElementById("mark-status"),
 
+        app: document.getElementById("app"),
         tabs: document.getElementById("tabs"),
         badgeDuplicates: document.getElementById("badge-duplicates"),
+        btnDetails: document.getElementById("btn-details"),
+        caretDetails: document.getElementById("caret-details"),
+        projDetails: document.getElementById("proj-details"),
+        btnMore: document.getElementById("btn-more"),
+        menuMore: document.getElementById("menu-more"),
+        footProtect: document.getElementById("foot-protect"),
+        footDuplicates: document.getElementById("foot-duplicates"),
+        footOrder: document.getElementById("foot-order"),
+        footLog: document.getElementById("foot-log"),
         paneProtect: document.getElementById("pane-protect"),
         paneDuplicates: document.getElementById("pane-duplicates"),
         paneOrder: document.getElementById("pane-order"),
@@ -73,7 +89,14 @@
         userPaused: false,
         lastReport: null,
         itemsFilter: "all",
-        itemsGroup: "none",
+        /* Сортировка таблицы: пустой ключ - порядок панели проекта. */
+        itemsSort: { key: "", dir: 1 },
+        /* Узкий режим панели и раскрытые детали проекта - состояние сессии,
+         * а не настройка проекта. */
+        narrow: null,
+        detailsOpen: false,
+        /* Строки, где владелец сейчас переспрашивает тип звука. */
+        roleEditing: {},
         lastDiagnosticsKey: "",
         activeTab: "protect",
         duplicatesResult: null,
@@ -166,6 +189,53 @@
         if (el.paneDuplicates) el.paneDuplicates.hidden = (tabName !== "duplicates");
         if (el.paneOrder) el.paneOrder.hidden = (tabName !== "order");
         if (el.paneLog) el.paneLog.hidden = (tabName !== "log");
+
+        /* Подвал закреплён, поэтому главное действие в нём всегда от активной
+         * вкладки: иначе кнопка «Защитить» висела бы под списком дубликатов. */
+        if (el.footProtect) el.footProtect.hidden = (tabName !== "protect");
+        if (el.footDuplicates) el.footDuplicates.hidden = (tabName !== "duplicates");
+        if (el.footOrder) el.footOrder.hidden = (tabName !== "order");
+        if (el.footLog) el.footLog.hidden = (tabName !== "log");
+        closeMoreMenu();
+    }
+
+    /* Редкие действия вкладки «Защита» лежат в меню «…» подвала. Меню - часть
+     * разметки, а не создаётся заново: переписывать его содержимое на каждый
+     * показ значило бы терять обработчики кнопок. */
+    function closeMoreMenu() {
+        if (el.menuMore) el.menuMore.hidden = true;
+    }
+
+    function toggleMoreMenu() {
+        if (!el.menuMore) return;
+        el.menuMore.hidden = !el.menuMore.hidden;
+    }
+
+    function setDetailsOpen(open) {
+        state.detailsOpen = !!open;
+        if (el.projDetails) el.projDetails.hidden = !state.detailsOpen;
+        /* Треугольник — знак шрифта: встроенный SVG панель Premiere не рисует. */
+        if (el.caretDetails) el.caretDetails.textContent = state.detailsOpen ? "▾" : "▸";
+    }
+
+    /*
+     * В UXP нет контейнерных запросов, а медиа-запросы говорят о размере окна
+     * приложения, не панели. Поэтому ширину панель измеряет сама и ставит
+     * класс на корень. Класс переставляется только когда режим действительно
+     * сменился: перестановка на каждом тике ресайза перерисовывала бы панель
+     * впустую.
+     */
+    function applyWidthClass() {
+        if (!el.app || !el.app.classList) return;
+        /* Панель - отдельный webview, поэтому innerWidth честно описывает её
+         * саму и годится, если UXP не отдал метрики элемента. */
+        var width = el.app.clientWidth || (typeof window !== "undefined" ? (window.innerWidth || 0) : 0);
+        if (!width) return;
+        var narrow = width < 260;
+        if (narrow === state.narrow) return;
+        state.narrow = narrow;
+        if (narrow) el.app.classList.add("is-narrow");
+        else el.app.classList.remove("is-narrow");
     }
 
     /*
@@ -184,6 +254,10 @@
     }
 
     function render(report) {
+        /* Событие resize в UXP приходит не всегда, а аудит - каждые несколько
+         * секунд. Класс переставляется только при смене режима, так что это
+         * не перерисовка «на всякий случай». */
+        applyWidthClass();
         if (el.bannerWorkspace) el.bannerWorkspace.hidden = true;
         if (!report || !report.ok) {
             if (report && report.error === "NO_ACTIVE_PROJECT") {
@@ -204,7 +278,7 @@
                 if (el.btnProtect) el.btnProtect.disabled = true;
             }
             updateStats({ clips: 0, sequences: 0, offline: 0, generated: 0, totalItems: 0 });
-            renderItems([]);
+            renderItems([], report);
             return;
         }
 
@@ -219,7 +293,7 @@
             el.projGuid.textContent = report.projectId || "—";
             if (el.btnProtect) el.btnProtect.disabled = true;
             updateStats(report.stats || {});
-            renderItems([]);
+            renderItems([], report);
             return;
         }
 
@@ -247,7 +321,7 @@
             if (el.btnRelinkAe) el.btnRelinkAe.hidden = true;
             if (el.btnScanDuplicates) el.btnScanDuplicates.disabled = true;
             updateStats(report.stats || {});
-            renderItems([]);
+            renderItems([], report);
             return;
         }
 
@@ -267,7 +341,7 @@
         if (el.btnProtect) el.btnProtect.disabled = false;
 
         updateStats(report.stats || {});
-        renderItems(report.items || []);
+        renderItems(report.items || [], report);
 
         var relinkableAeCount = 0;
         var externalCount = 0;
@@ -300,27 +374,28 @@
         }
 
         if (el.btnProtect) {
-            el.btnProtect.disabled = (externalCount === 0);
+            // Offline clips need an explanation even when there is nothing to copy.
+            el.btnProtect.disabled = externalCount === 0 && !repItems.some(offlineOnTimeline);
             if (externalCount > 0) {
-                el.btnProtect.textContent = "ЗАЩИТИТЬ ВНЕШНИЕ (" + externalCount + ")";
+                el.btnProtect.textContent = "Защитить (" + externalCount + ")";
             } else {
-                el.btnProtect.textContent = "ЗАЩИТИТЬ ВНЕШНИЕ";
+                el.btnProtect.textContent = "Защитить";
             }
         }
 
         if (el.btnSortUnused) {
             el.btnSortUnused.disabled = (unusedCount === 0);
             if (unusedCount > 0) {
-                el.btnSortUnused.textContent = "📁 В ПАПКУ UNUSED (" + unusedCount + ")";
+                el.btnSortUnused.textContent = "В папку UNUSED (" + unusedCount + ")";
             } else {
-                el.btnSortUnused.textContent = "📁 В ПАПКУ UNUSED";
+                el.btnSortUnused.textContent = "В папку UNUSED";
             }
         }
 
         if (el.btnRelinkAe) {
             if (relinkableAeCount > 0) {
                 el.btnRelinkAe.hidden = false;
-                el.btnRelinkAe.textContent = "ПЕРЕЛИНКОВАТЬ НА МЕДИА AE (" + relinkableAeCount + ")";
+                el.btnRelinkAe.textContent = "Перелинковать на медиа AE (" + relinkableAeCount + ")";
             } else {
                 el.btnRelinkAe.hidden = true;
             }
@@ -328,7 +403,7 @@
         if (el.bannerAeDetected) {
             if (relinkableAeCount > 0) {
                 el.bannerAeDetected.hidden = false;
-                el.bannerAeDetected.textContent = "Обнаружено файлов под защитой After Effects: " + relinkableAeCount + ". Нажмите «ПЕРЕЛИНКОВАТЬ НА МЕДИА AE», чтобы подключить их без повторного копирования.";
+                el.bannerAeDetected.textContent = "Обнаружено файлов под защитой After Effects: " + relinkableAeCount + ". Откройте «…» в подвале панели и нажмите «Перелинковать на медиа AE», чтобы подключить их без повторного копирования.";
             } else {
                 el.bannerAeDetected.hidden = true;
             }
@@ -413,6 +488,8 @@
     var MEDIA_LABELS = { video: "Видео", image: "Изображения", audio: "Аудио",
         sequence: "Секвенции", other: "Другие" };
 
+    var AUDIO_ROLE_LABELS = { voice: "голос", music: "музыка", sfx: "SFX" };
+
     function mediaFormat(item) {
         if (item.classification === "sequence") return "";
         var match = /\.([^./\\]+)$/.exec(item.path || item.name || "");
@@ -428,27 +505,124 @@
         return "other";
     }
 
-    function mediaGroup(item) {
-        if (state.itemsGroup === "type") return MEDIA_LABELS[mediaType(item)];
-        if (state.itemsGroup === "format") return mediaFormat(item).toUpperCase() || MEDIA_LABELS[mediaType(item)];
-        if (state.itemsGroup === "bin") return item.binPath || "Корень проекта";
-        return "";
+    /*
+     * Состояние файла - один ответ на вопрос «что с ним не так». Он же стоит в
+     * колонке СТАТУС, он же задаёт знак и цвет, по нему же сортирует шапка
+     * таблицы. Порядок проверок - от важного к обычному: пропавший файл
+     * важнее, чем «лежит не там».
+     */
+    function itemState(item, report) {
+        if (item.classification === "sequence" || item.isSequence) {
+            return { key: "sequence", label: "секвенция", mark: "S", cls: "state-sequence",
+                hint: "Секвенция проекта: файла на диске у неё нет" };
+        }
+        if (item.missing || item.classification === "offline") {
+            return { key: "offline", label: "offline", mark: "✕", cls: "state-offline",
+                hint: "Файл не найден на диске" };
+        }
+        if (item.classification === "generated") {
+            return { key: "generated", label: "generated", mark: "G", cls: "state-generated",
+                hint: "Элемент создан самим Premiere, файла на диске нет" };
+        }
+        if (!item.path) {
+            return { key: "nopath", label: "—", mark: "", cls: "", hint: "" };
+        }
+        if (item.crossHost && item.crossHost.isAeProtected) {
+            return { key: "ae", label: "AE защита", mark: "AE", cls: "state-ae",
+                hint: "Файл уже защищён в After Effects: " + (item.crossHost.canonicalPath || "") };
+        }
+        var ws = report && report.workspace ? report.workspace : "";
+        if (!ws) return { key: "unknown", label: "—", mark: "", cls: "", hint: "" };
+        var inProject = (typeof PardPremiereCopyEngine !== "undefined" && PardPremiereCopyEngine.isInProjectMediaFolder)
+            ? PardPremiereCopyEngine.isInProjectMediaFolder(PardPremiereAdapter.normalizePath(item.path), PardPremiereAdapter.normalizePath(ws))
+            : (PardPremiereAdapter.normalizePath(item.path).indexOf(PardPremiereAdapter.normalizePath(ws) + "/") === 0);
+        if (!inProject) {
+            return { key: "external", label: "вне проекта", mark: "!", cls: "state-external",
+                hint: "Файл лежит вне рабочей папки проекта" };
+        }
+        if (PardPremiereCopyEngine.isAudio(item)) {
+            var route = null;
+            try { route = protectionRoute(item, report); } catch (eRoute) { route = null; }
+            if (route && route.needsAudioRole) {
+                return { key: "role", label: "тип звука?", mark: "?", cls: "state-role",
+                    hint: "Выберите тип звука: от него зависит папка защиты" };
+            }
+        }
+        return { key: "internal", label: "в проекте", mark: "✓", cls: "state-internal",
+            hint: "Файл в рабочей папке проекта" };
     }
 
-    function renderItems(items) {
+    /*
+     * Сортировка живёт в шапке таблицы, поэтому отдельного селекта
+     * группировки больше нет. Щелчок по заголовку - по возрастанию, второй -
+     * по убыванию, третий возвращает порядок панели проекта.
+     *
+     * report.items не трогается никогда: защита и снимки для AE работают по
+     * полному списку в исходном порядке.
+     */
+    var STATE_ORDER = { offline: 0, role: 1, external: 2, ae: 3, internal: 4,
+        generated: 5, sequence: 6, nopath: 7, unknown: 8 };
+
+    function sortKeyOf(item, key, report) {
+        if (key === "bin") return String(item.binPath || "￿").toLowerCase();
+        if (key === "status") {
+            var rank = STATE_ORDER[itemState(item, report).key];
+            return (typeof rank === "number" ? rank : 9) + ":" + String(item.name || "").toLowerCase();
+        }
+        return String(item.name || "").toLowerCase();
+    }
+
+    function applySort(items, report) {
+        if (!state.itemsSort.key) return items;
+        var key = state.itemsSort.key;
+        var dir = state.itemsSort.dir;
+        var decorated = items.map(function (item, index) {
+            return { item: item, index: index, sortKey: sortKeyOf(item, key, report) };
+        });
+        decorated.sort(function (a, b) {
+            var cmp = String(a.sortKey).localeCompare(String(b.sortKey));
+            return cmp ? cmp * dir : a.index - b.index;
+        });
+        return decorated.map(function (entry) { return entry.item; });
+    }
+
+    function renderSortMarks() {
+        var keys = ["name", "bin", "status"];
+        var marks = { name: el.markName, bin: el.markBin, status: el.markStatus };
+        var cols = { name: el.sortName, bin: el.sortBin, status: el.sortStatus };
+        for (var i = 0; i < keys.length; i++) {
+            var active = state.itemsSort.key === keys[i];
+            if (marks[keys[i]]) {
+                marks[keys[i]].textContent = active ? (state.itemsSort.dir > 0 ? "▲" : "▼") : "";
+            }
+            if (cols[keys[i]] && cols[keys[i]].classList) {
+                if (active) cols[keys[i]].classList.add("is-sorted");
+                else cols[keys[i]].classList.remove("is-sorted");
+            }
+        }
+    }
+
+    function visibleReportItems() {
+        var r = state.lastReport;
+        return (r && r.ok && r.projectSaved && !r.workspaceIssue) ? (r.items || []) : [];
+    }
+
+    function toggleSort(key) {
+        if (state.itemsSort.key !== key) state.itemsSort = { key: key, dir: 1 };
+        else if (state.itemsSort.dir > 0) state.itemsSort = { key: key, dir: -1 };
+        else state.itemsSort = { key: "", dir: 1 };
+        renderSortMarks();
+        if (el.itemsList) el.itemsList.scrollTop = 0;
+        renderItems(visibleReportItems(), state.lastReport);
+    }
+
+    function renderItems(items, report) {
         var all = items || [];
+        report = report || state.lastReport || {};
         // Never sort or filter report.items: protection and snapshots need ALL media.
         items = all.filter(function (item) { return state.itemsFilter === "all" || mediaType(item) === state.itemsFilter; });
         el.itemsVisible.textContent = items.length + " / " + all.length;
-        if (state.itemsGroup !== "none") {
-            items = items.map(function (item, index) { return { item: item, index: index }; });
-            items.sort(function (a, b) {
-                var left = state.itemsGroup === "name" ? a.item.name : mediaGroup(a.item);
-                var right = state.itemsGroup === "name" ? b.item.name : mediaGroup(b.item);
-                return String(left || "").localeCompare(String(right || "")) || a.index - b.index;
-            });
-            items = items.map(function (entry) { return entry.item; });
-        }
+        items = applySort(items, report);
         var scroll = el.itemsList.scrollTop || 0;
         el.itemsList.innerHTML = "";
         if (!items || items.length === 0) {
@@ -459,23 +633,23 @@
             return;
         }
 
-        var previousGroup = null;
         for (var i = 0; i < items.length; i++) {
             var item = items[i];
-            var group = mediaGroup(item);
-            if (group && group !== previousGroup) {
-                var groupTitle = document.createElement("div");
-                groupTitle.className = "media-group-heading";
-                groupTitle.textContent = group;
-                el.itemsList.appendChild(groupTitle);
-            }
-            previousGroup = group;
-            var card = document.createElement("div");
-            card.className = "media-item-card media-" + mediaType(item) + (item.binPath ? " in-bin" : "");
-            card.title = "Открыть в мониторе «Источник»" + (item.binPath ? " — " + item.binPath : "");
+            var st = itemState(item, report);
+            var row = document.createElement("div");
+            row.className = "media-row media-" + mediaType(item) +
+                (i % 2 === 1 ? " is-odd" : "") +
+                (item.usedOnTimeline === false ? " is-offtimeline" : "");
+            /* Строка высотой 20 px не вмещает путь, папку проекта и причину
+             * состояния. Всё это уходит в подсказку, а не в третью строку. */
+            row.title = MEDIA_LABELS[mediaType(item)] + " · " + (item.path || item.name || "") +
+                (item.binPath ? "\nПапка проекта: " + item.binPath : "") +
+                (st.hint ? "\n" + st.hint : "") +
+                (item.usedOnTimeline === false ? "\nНе используется ни на одном таймлайне" : "") +
+                "\nЩелчок открывает элемент в мониторе «Источник»";
 
             (function (it) {
-                card.addEventListener("click", async function (event) {
+                row.addEventListener("click", async function (event) {
                     if (event && event.target && /^(SELECT|OPTION|BUTTON)$/i.test(event.target.tagName || "")) return;
                     if (typeof PardPremiereAdapter === "undefined" || !PardPremiereAdapter.revealItem) return;
                     var result = await PardPremiereAdapter.revealItem(it._projectItem || it._nativeItem);
@@ -490,95 +664,88 @@
                 });
             })(item);
 
-            var top = document.createElement("div");
-            top.className = "item-top";
-
+            var nameCell = document.createElement("div");
+            nameCell.className = "cell-name";
             var nameSpan = document.createElement("span");
-            nameSpan.className = "item-name";
+            nameSpan.className = "row-name";
             nameSpan.textContent = item.name || "Элемент";
-            nameSpan.title = item.name || "";
-            top.appendChild(nameSpan);
-
+            nameCell.appendChild(nameSpan);
             if (item.hasProxy) {
-                var proxyBadge = document.createElement("span");
-                proxyBadge.className = "proxy-badge";
-                proxyBadge.textContent = "PROXY";
-                proxyBadge.title = item.proxyPath || "Привязан proxy";
-                top.appendChild(proxyBadge);
+                var prx = document.createElement("span");
+                prx.className = "row-prx";
+                prx.textContent = "PRX";
+                prx.title = item.proxyPath || "Привязан proxy";
+                nameCell.appendChild(prx);
             }
+            row.appendChild(nameCell);
 
-            var classBadge = document.createElement("span");
-            classBadge.className = "class-badge " + (item.classification || "clip");
-            classBadge.textContent = (item.classification || "clip").toUpperCase();
-            top.appendChild(classBadge);
-            var typeBadge = document.createElement("span");
-            typeBadge.className = "media-type-label";
-            typeBadge.textContent = MEDIA_LABELS[mediaType(item)];
-            top.appendChild(typeBadge);
-
-            if (item.crossHost) {
-                if (item.crossHost.canRelink && item.crossHost.isAeProtected) {
-                    var aeBadge = document.createElement("span");
-                    aeBadge.className = "status-badge-loc ae-protected";
-                    aeBadge.textContent = "AE защита";
-                    aeBadge.title = "Файл уже защищён в After Effects: " + (item.crossHost.canonicalPath || "");
-                    top.appendChild(aeBadge);
-                } else if (item.crossHost.sharedInProject && item.crossHost.isAeProtected) {
-                    var sharedBadge = document.createElement("span");
-                    sharedBadge.className = "status-badge-loc ae-protected";
-                    sharedBadge.textContent = "AE защита";
-                    sharedBadge.title = "Файл общий с After Effects и уже находится в проекте: " + (item.crossHost.canonicalPath || "");
-                    top.appendChild(sharedBadge);
-                } else if (item.crossHost.isAeProtected) {
-                    var aeBadge2 = document.createElement("span");
-                    aeBadge2.className = "status-badge-loc ae-protected";
-                    aeBadge2.textContent = "AE защита";
-                    aeBadge2.title = "Файл уже защищён в After Effects: " + (item.crossHost.canonicalPath || "");
-                    top.appendChild(aeBadge2);
-                }
+            /*
+             * Тип звука решает папку защиты, поэтому остаётся в самой строке:
+             * без него внутренний звук не защищается вообще. Но селект в UXP -
+             * виджет высотой около 30 px, и строка с ним вдвое выше соседних.
+             * Поэтому селект стоит только там, где роль ещё не известна;
+             * разобранный файл показывает её текстом, щелчок по тексту
+             * возвращает селект.
+             */
+            var audioRoute = null;
+            if (item.path && report.workspace && PardPremiereCopyEngine.isAudio(item)) {
+                try { audioRoute = protectionRoute(item, report); } catch (eAudio) { audioRoute = null; }
             }
-
-            if (item.path && state.lastReport && state.lastReport.workspace) {
-                if (PardPremiereCopyEngine.isAudio(item)) {
-                    var roleSelect = document.createElement("select");
-                    roleSelect.title = "Тип звука: влияет на папку защиты. Авто — по папке Premiere и имени.";
-                    [["", "Тип звука: авто"], ["voice", "Голос / диктор"], ["music", "Музыка"], ["sfx", "Звуки / SFX"]].forEach(function (pair) {
-                        var option = document.createElement("option");
-                        option.value = pair[0]; option.textContent = pair[1]; roleSelect.appendChild(option);
+            if (audioRoute && !audioRoute.needsAudioRole && state.roleEditing[item.id] !== true) {
+                var roleText = document.createElement("span");
+                roleText.className = "role-text";
+                roleText.textContent = AUDIO_ROLE_LABELS[audioRoute.audioRole] || "звук";
+                roleText.title = "Тип звука определён: " + (AUDIO_ROLE_LABELS[audioRoute.audioRole] || "звук") +
+                    ". Щелчок — выбрать другой.";
+                (function (it) {
+                    roleText.addEventListener("click", function (event) {
+                        event.stopPropagation();
+                        if (state.protecting) return;
+                        state.roleEditing[it.id] = true;
+                        renderItems(visibleReportItems(), state.lastReport);
                     });
-                    (function (it, select, report) {
-                        try { select.value = localStorage.getItem(audioRoleKey(it, report)) || ""; } catch (ignore) {}
-                        select.addEventListener("click", function (event) { event.stopPropagation(); });
-                        select.addEventListener("change", function () {
-                            if (state.protecting) return;
-                            try { localStorage.setItem(audioRoleKey(it, report), select.value); }
-                            catch (e) { log("Не удалось сохранить тип звука: " + e.message, "warn"); }
-                            it.audioRole = select.value;
-                            render(report);
-                        });
-                    })(item, roleSelect, state.lastReport);
-                    roleSelect.disabled = state.protecting;
-                    top.appendChild(roleSelect);
-                }
-                var locBadge = document.createElement("span");
-                var inProj = (typeof PardPremiereCopyEngine !== "undefined" && PardPremiereCopyEngine.isInProjectMediaFolder)
-                    ? PardPremiereCopyEngine.isInProjectMediaFolder(PardPremiereAdapter.normalizePath(item.path), PardPremiereAdapter.normalizePath(state.lastReport.workspace))
-                    : (PardPremiereAdapter.normalizePath(item.path).indexOf(PardPremiereAdapter.normalizePath(state.lastReport.workspace) + "/") === 0);
-                locBadge.className = "status-badge-loc " + (inProj ? "internal" : "external");
-                locBadge.textContent = inProj ? "В ПРОЕКТЕ" : "ВНЕ ПРОЕКТА";
-                top.appendChild(locBadge);
+                })(item);
+                row.appendChild(roleText);
+            } else if (audioRoute) {
+                var roleSelect = document.createElement("select");
+                roleSelect.className = "role-select";
+                roleSelect.title = "Тип звука: влияет на папку защиты. Авто — по папке Premiere и имени.";
+                [["", "звук: авто"], ["voice", "голос"], ["music", "музыка"], ["sfx", "SFX"]].forEach(function (pair) {
+                    var option = document.createElement("option");
+                    option.value = pair[0]; option.textContent = pair[1]; roleSelect.appendChild(option);
+                });
+                (function (it, select, rep) {
+                    try { select.value = localStorage.getItem(audioRoleKey(it, rep)) || ""; } catch (ignore) {}
+                    select.addEventListener("click", function (event) { event.stopPropagation(); });
+                    select.addEventListener("change", function () {
+                        if (state.protecting) return;
+                        try { localStorage.setItem(audioRoleKey(it, rep), select.value); }
+                        catch (e) { log("Не удалось сохранить тип звука: " + e.message, "warn"); }
+                        it.audioRole = select.value;
+                        delete state.roleEditing[it.id];
+                        render(rep);
+                    });
+                })(item, roleSelect, report);
+                roleSelect.disabled = state.protecting;
+                row.appendChild(roleSelect);
             }
 
-            var tlBadge = document.createElement("span");
-            tlBadge.className = "status-badge-loc " + (item.usedOnTimeline ? "timeline-used" : "timeline-unused");
-            tlBadge.textContent = item.usedOnTimeline ? "НА ТАЙМЛАЙНЕ" : "ВНЕ ТАЙМЛАЙНА";
-            tlBadge.title = item.usedOnTimeline ? "Медиафайл используется на таймлайне секвенции" : "Медиафайл находится только в проекте (не на таймлайне)";
-            top.appendChild(tlBadge);
+            var binCell = document.createElement("span");
+            binCell.className = "cell-bin";
+            binCell.textContent = item.binPath || "—";
+            row.appendChild(binCell);
 
+            var statusCell = document.createElement("span");
+            statusCell.className = "cell-status " + st.cls;
+            statusCell.textContent = st.label;
+            row.appendChild(statusCell);
+
+            /* Перелинковка одного клипа на защищённый файл AE: кнопка стоит
+             * только в тех строках, где ей есть что сделать. */
             if (item.crossHost && item.crossHost.canRelink && item.crossHost.canonicalPath) {
                 var btnRelinkItem = document.createElement("button");
-                btnRelinkItem.className = "btn-mini btn-relink-item";
-                btnRelinkItem.textContent = "ПЕРЕЛИНКОВАТЬ НА AE";
+                btnRelinkItem.className = "btn btn-mini btn-relink-item row-relink";
+                btnRelinkItem.textContent = "⇄";
                 btnRelinkItem.title = "Перелинковать этот клип на защищённый файл After Effects:\n" + item.crossHost.canonicalPath;
                 (function (it) {
                     btnRelinkItem.addEventListener("click", function (e) {
@@ -586,31 +753,16 @@
                         relinkSingleItemToAe(it);
                     });
                 })(item);
-                top.appendChild(btnRelinkItem);
+                row.appendChild(btnRelinkItem);
+            } else {
+                var markCell = document.createElement("span");
+                markCell.className = "cell-mark " + st.cls;
+                markCell.textContent = st.mark;
+                markCell.title = st.hint;
+                row.appendChild(markCell);
             }
 
-            card.appendChild(top);
-
-            var meta = document.createElement("div");
-            meta.className = "item-meta";
-
-            if (item.binPath) {
-                var binSpan = document.createElement("span");
-                binSpan.className = "item-bin";
-                binSpan.textContent = "Папка: " + item.binPath;
-                meta.appendChild(binSpan);
-            }
-
-            if (item.path) {
-                var pathSpan = document.createElement("span");
-                pathSpan.className = "item-path";
-                pathSpan.textContent = item.path;
-                pathSpan.title = item.path;
-                meta.appendChild(pathSpan);
-            }
-
-            card.appendChild(meta);
-            el.itemsList.appendChild(card);
+            el.itemsList.appendChild(row);
         }
         el.itemsList.scrollTop = scroll;
     }
@@ -708,9 +860,15 @@
 
     /* ------------------------------------------------ Protection (Copy & Relink) */
 
+    function offlineOnTimeline(item) {
+        return item.usedOnTimeline === true && (item.missing || item.classification === "offline");
+    }
+
     function protectExternalMedia() {
         if (state.duplicateScanning || state.consolidating) {
-            log("Дождитесь завершения проверки или объединения дубликатов.", "warn");
+            var message = state.duplicateScanning ? duplicateBusyMessage : "Идёт объединение дубликатов. Дождитесь завершения.";
+            showProtectBanner(message, "warn");
+            log(message, "warn");
             return;
         }
         if (state.protecting) {
@@ -801,6 +959,14 @@
 
             if (externalTasks.length === 0) {
                 state.protecting = false;
+                var offline = items.filter(offlineOnTimeline).length;
+                if (offline) {
+                    var warning = "Недоступно клипов на таймлайне: " + offline +
+                        ". Восстановите связи в Premiere (Link Media) и нажмите «Сканировать проект».";
+                    log(warning, "warn");
+                    showProtectBanner(warning, "warn");
+                    return;
+                }
                 var zeroMsg = "Все используемые на таймлайне файлы уже защищены в папке проекта.";
                 log(zeroMsg, "good");
                 showProtectBanner(zeroMsg, "good");
@@ -1679,6 +1845,25 @@
 
     /* ------------------------------------------------ Duplicates */
 
+    var duplicateBusyMessage = "Идёт поиск на вкладке «Дубликаты». Дождитесь завершения.";
+
+    // Bound host calls separately. Hashing large media can legitimately take
+    // much longer and already has a timeout on each individual read.
+    function waitForDuplicateHost(request) {
+        return new Promise(function (resolve, reject) {
+            var timer = setTimeout(function () {
+                reject(new Error("Premiere не ответил за 60 секунд. Повторите поиск дубликатов."));
+            }, 60000);
+            request.then(function (value) {
+                clearTimeout(timer);
+                resolve(value);
+            }, function (error) {
+                clearTimeout(timer);
+                reject(error);
+            });
+        });
+    }
+
     function auditDuplicateProject() {
         return new Promise(function (resolve, reject) {
             PardPremiereAdapter.auditMedia(null, { timelineOnly: false }, function (err, report) {
@@ -1715,16 +1900,18 @@
          * так что небезопасная рабочая папка закрывает и его. */
         if (workspaceBlocked(state.lastReport, "Проверка дубликатов")) return;
         state.duplicateScanning = true;
-        state.consolidationArmedGroup = null;
-        el.btnScanDuplicates.disabled = true;
-        el.duplicatesProgressBox.hidden = false;
-        el.duplicatesProgressFill.style.width = "0%";
-        el.duplicatesProgressStats.textContent = "Проверка всей библиотеки проекта и таймлайнов…";
-        log("Поиск точных дубликатов во всём проекте…", "work");
         try {
-            var rep = await auditDuplicateProject();
+            if (typeof updateOrderButtons === "function") updateOrderButtons();
+            state.consolidationArmedGroup = null;
+            el.btnScanDuplicates.disabled = true;
+            el.duplicatesProgressBox.hidden = false;
+            el.duplicatesProgressFill.style.width = "0%";
+            el.duplicatesProgressStats.textContent = "Проверка всей библиотеки проекта и таймлайнов…";
+            log("Поиск точных дубликатов во всём проекте…", "work");
+            var rep = await waitForDuplicateHost(auditDuplicateProject());
             var res = await scanDuplicateReport(rep);
-            if (!await duplicateProjectIsActive(rep)) throw new Error("Активный проект изменился. Повторите поиск дубликатов.");
+            if (!res.ok) throw new Error(res.errors && res.errors[0] && res.errors[0].message || "Проверка прервана.");
+            if (!await waitForDuplicateHost(duplicateProjectIsActive(rep))) throw new Error("Активный проект изменился. Повторите поиск дубликатов.");
             state.duplicateReport = rep;
             state.duplicatesResult = res;
             var groups = res.duplicateGroups || [];
@@ -1736,6 +1923,12 @@
             log("Ошибка поиска дубликатов: " + err.message, "bad");
         } finally {
             state.duplicateScanning = false;
+            if (typeof updateOrderButtons === "function") updateOrderButtons();
+            if (el.bannerProtectStatus && el.bannerProtectStatus.textContent === duplicateBusyMessage) {
+                var failed = !state.duplicatesResult || !state.duplicatesResult.ok;
+                showProtectBanner((failed ? "Поиск прерван." : "Поиск завершён.") +
+                    " Можно повторить защиту.", failed ? "warn" : "info");
+            }
             el.btnScanDuplicates.disabled = false;
             el.duplicatesProgressBox.hidden = true;
             if (el.badgeDuplicates) {
@@ -1952,7 +2145,7 @@
 
     function updatePauseButtons() {
         if (el.btnPauseUi) {
-            el.btnPauseUi.textContent = state.userPaused ? "▶ Пуск" : "⏸ Пауза";
+            el.btnPauseUi.textContent = state.userPaused ? "▶" : "⏸";
             el.btnPauseUi.title = state.userPaused
                 ? "Возобновить фоновое сканирование"
                 : "Приостановить фоновое сканирование; начатая защита завершится";
@@ -2000,17 +2193,33 @@
 
     function init() {
         el.itemsFilter.value = state.itemsFilter;
-        el.itemsGroup.value = state.itemsGroup;
         el.itemsFilter.addEventListener("change", function () {
             state.itemsFilter = el.itemsFilter.value;
             el.itemsList.scrollTop = 0;
-            renderItems(state.lastReport && state.lastReport.ok && state.lastReport.projectSaved ? state.lastReport.items : []);
+            renderItems(visibleReportItems(), state.lastReport);
         });
-        el.itemsGroup.addEventListener("change", function () {
-            state.itemsGroup = el.itemsGroup.value;
-            el.itemsList.scrollTop = 0;
-            renderItems(state.lastReport && state.lastReport.ok && state.lastReport.projectSaved ? state.lastReport.items : []);
-        });
+
+        /* Шапка таблицы сортирует, поэтому отдельного селекта группировки в
+         * панели больше нет. */
+        if (el.sortName) el.sortName.addEventListener("click", function () { toggleSort("name"); });
+        if (el.sortBin) el.sortBin.addEventListener("click", function () { toggleSort("bin"); });
+        if (el.sortStatus) el.sortStatus.addEventListener("click", function () { toggleSort("status"); });
+        renderSortMarks();
+
+        if (el.btnDetails) {
+            el.btnDetails.addEventListener("click", function () { setDetailsOpen(!state.detailsOpen); });
+        }
+        setDetailsOpen(false);
+
+        if (el.btnMore) {
+            el.btnMore.addEventListener("click", function () { toggleMoreMenu(); });
+        }
+        closeMoreMenu();
+
+        /* Ширину панели знает только она сама: UXP не даёт контейнерных
+         * запросов, а окно приложения к ширине дока отношения не имеет. */
+        applyWidthClass();
+        window.addEventListener("resize", applyWidthClass);
         if (el.tabs) {
             el.tabs.onclick = function (e) {
                 var target = e.target;
@@ -2042,12 +2251,16 @@
 
         if (el.btnSortUnused) {
             el.btnSortUnused.onclick = function () {
+                closeMoreMenu();
                 sortUnusedClips();
             };
         }
 
         if (el.btnRelinkAe) {
-            el.btnRelinkAe.onclick = function () { relinkAllAeMedia(); };
+            el.btnRelinkAe.onclick = function () {
+                closeMoreMenu();
+                relinkAllAeMedia();
+            };
         }
 
         if (el.btnScanDuplicates) {

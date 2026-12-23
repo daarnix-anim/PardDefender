@@ -54,7 +54,7 @@
         layersFilter: "all",
         layersGroup: "none",
         // Состояние сессии
-        version: "2.4.0",
+        version: "2.4.1",
         confirmCleanupUntil: 0,
         confirmAdoptUntil: 0,
         confirmRedistUntil: 0,

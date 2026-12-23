@@ -53,6 +53,10 @@ function launch(options) {
         identifyProject: () => ({ projectId: o.switched ? "pr-2" : "pr-1", projectPath: report.projectPath }),
         auditMedia: (p, opts, cb) => {
             calls.audits.push(opts);
+            if (o.delayFullAudit && opts.timelineOnly === false) {
+                calls.finishAudit = () => cb(null, report);
+                return;
+            }
             cb(null, o.splitAudit && opts.timelineOnly ? Object.assign({}, report, { items: items.filter(it => it.usedOnTimeline) }) : report);
         },
         revealItem: async item => { calls.reveals.push(item); return { ok: true }; }
@@ -86,7 +90,7 @@ function launch(options) {
         document, console: o.quiet ? { log() {} } : console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
         localStorage: { getItem: () => null, setItem() {} },
         PardPremiereAdapter: adapter, PardPremiereCopyEngine: copy,
-        PardPremiereDuplicates: require("../premiere/com.pard.defender.uxp/duplicates.js"),
+        PardPremiereDuplicates: o.duplicates || require("../premiere/com.pard.defender.uxp/duplicates.js"),
         /*
          * План строится настоящим модулем, а применение подменяется: здесь
          * проверяется поведение панели — что она показывает, что пишет в
@@ -108,6 +112,7 @@ function launch(options) {
         require(name) { if (name === "fs") return {}; if (name === "path") return path; throw Error(name); },
         window: { addEventListener() {} }
     };
+    if (o.delayFullAudit) sandbox.setTimeout = (fn, ms) => setTimeout(fn, ms === 60000 ? 5 : ms);
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../premiere/com.pard.defender.uxp/main.js"), "utf8"), sandbox);
     return { calls, elements, report, api: sandbox.window.PardPremiere };
 }
@@ -129,6 +134,34 @@ async function layoutSettled(panel) {
     check(false, "The layout finished within the wait");
 }
 (async function () {
+    const late = launch({ quiet: true, delayFullAudit: true });
+    await late.api.scanDuplicates();
+    check(!late.api.state.duplicateScanning && late.elements["duplicates-summary"].textContent.includes("Premiere"),
+        "A stalled Premiere audit releases the controls and names the host");
+    late.calls.finishAudit();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(!late.api.state.duplicateReport, "Late host callback cannot publish a stale duplicate report");
+    let endScan;
+    const busy = launch({ quiet: true, duplicates: {
+        scanDuplicates(ws, items, copy, cb) { endScan = cb.onDone; }
+    } });
+    const scanning = busy.api.scanDuplicates();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    busy.api.protectExternalMedia();
+    check(busy.elements["banner-protect-status"].textContent.includes("Дубликаты") && !busy.calls.tasks.length,
+        "Protection explains an in-progress duplicate scan on the current tab");
+    endScan({ ok: false, errors: [{ message: "IO_TIMEOUT" }], duplicateGroups: [] });
+    await scanning;
+    check(!busy.api.state.duplicateScanning && !busy.elements["btn-scan-duplicates"].disabled &&
+        busy.elements["duplicates-summary"].textContent.includes("IO_TIMEOUT"), "Timeout releases controls and displays failure");
+    busy.api.protectExternalMedia();
+    await finish(busy);
+    check(busy.calls.tasks.length > 0, "Protection works again following the failed search");
+    const offline = launch({ quiet: true, items: [{ id: "missing", name: "Old.wav", path: "g:/Old.wav",
+        classification: "offline", missing: true, usedOnTimeline: true }] });
+    await offline.elements["btn-protect"].click();
+    check(offline.elements["banner-protect-status"].textContent.includes("Link Media") &&
+        !offline.calls.tasks.length && !offline.calls.saves, "Offline-only projects explain the missing links without saving");
     let p = launch();
     const cards = p.elements["items-list"].children;
     check(JSON.stringify(cards).includes("AE защита"), "Same-path AE media has AE protection badge");
@@ -158,10 +191,18 @@ async function layoutSettled(panel) {
         classification: "clip", usedOnTimeline: true, _projectItem: {}, _nativeItem: {}
     }, { id: "s", name: "Timeline", classification: "sequence", usedOnTimeline: true }] });
     function view(name, value) { p.elements[name].value = value; p.elements[name].events.change(); }
-    function visibleCards() { return p.elements["items-list"].children.filter(el => el.className.includes("media-item-card")); }
+    function visibleCards() { return p.elements["items-list"].children.filter(el => el.className.includes("media-row")); }
+    function rowNames() { return visibleCards().map(row => row.children[0].children[0].textContent).join(","); }
+    async function sortBy(column) { await p.elements["sort-" + column].click(); }
     const originalOrder = p.report.items.map(it => it.id).join(",");
     const snapshotsBeforeFilter = p.calls.snapshots.length;
     check(visibleCards()[0].className.includes("media-video") && visibleCards()[1].className.includes("media-audio"), "Media gets subtle type-specific styling");
+    /* Состояние файла названо словом, а не только цветом: красный и зелёный
+     * кружки на панели шириной 220 px различают не все. */
+    check(visibleCards()[0].children.some(cell => String(cell.className || "").includes("cell-status") &&
+        cell.textContent === "вне проекта"), "Row says in words what is wrong with the file");
+    check(visibleCards()[0].children.some(cell => String(cell.className || "").includes("cell-mark") &&
+        cell.textContent === "!"), "The same state has a sign, not just a colour");
     view("items-filter", "sequence");
     check(visibleCards().length === 1 && p.elements["items-visible"].textContent === "1 / 3", "Sequence filter and visible/total counter");
     view("items-filter", "image");
@@ -170,14 +211,35 @@ async function layoutSettled(panel) {
     await p.elements["btn-protect"].click(); await finish(p);
     check(p.calls.tasks.length === 2 && p.calls.relinks.length === 2, "Protection still handles BOTH hidden external video and audio");
     check(p.calls.snapshots.some(s => s.items.some(it => it.itemId === "v" || it.id === "v")), "Hidden media remains in the cross-host snapshot");
-    view("items-filter", "all"); view("items-group", "format");
-    const headers = p.elements["items-list"].children.filter(el => el.className === "media-group-heading").map(el => el.textContent);
-    check(headers.includes("MP4") && headers.includes("WAV") && headers.includes("Секвенции"), "Format groups distinguish actual extensions and sequences without paths");
-    view("items-group", "type");
-    check(visibleCards().length === 3, "Grouping retains all project items");
+    view("items-filter", "all");
+    /*
+     * Сортировка живёт в шапке таблицы и заменила селект группировки: тот же
+     * вопрос «покажи по порядку», но без ряда селектов над списком. Порядок
+     * проекта обязан возвращаться, иначе владелец не сможет увидеть список
+     * таким, каким его показывает сам Premiere.
+     */
+    const projectOrderNames = rowNames();
+    check(projectOrderNames === "External.mp4,Music.wav,Timeline", "List starts in project order");
+    await sortBy("name");
+    check(rowNames() === "External.mp4,Music.wav,Timeline" && p.elements["mark-name"].textContent === "▲",
+        "Header click sorts by name and says which way");
+    await sortBy("name");
+    check(rowNames() === "Timeline,Music.wav,External.mp4", "Second click reverses the order");
+    await sortBy("bin");
+    check(rowNames() === "Music.wav,External.mp4,Timeline", "Folder column sorts by project folder, rootless items last");
+    check(p.elements["mark-name"].textContent === "" && p.elements["mark-bin"].textContent === "▲",
+        "Only one column is marked at a time");
+    await sortBy("status");
+    check(rowNames().endsWith("Timeline"), "Status column keeps sequences after real files");
+    check(visibleCards().length === 3, "Sorting retains all project items");
     check(p.report.items.map(it => it.id).join(",") === originalOrder, "View ordering never mutates the audit report");
-    view("items-group", "none");
-    check(visibleCards()[0].children[0].children[0].textContent === "External.mp4", "Reset restores project order");
+    p.api.triggerAudit();
+    check(rowNames().endsWith("Timeline") && p.elements["mark-status"].textContent === "▲",
+        "A new scan does not silently reset the chosen order");
+    await sortBy("status"); await sortBy("status");
+    check(rowNames() === projectOrderNames && p.elements["mark-status"].textContent === "",
+        "Third click restores project order");
+    check(visibleCards()[0].children[0].children[0].textContent === "External.mp4", "Name is the first cell of a row");
     p.report.projectSaved = false;
     p.api.triggerAudit(); view("items-filter", "audio");
     check(visibleCards().length === 0, "Changing filter cannot reveal stale items of an unsaved project");
@@ -260,6 +322,68 @@ async function layoutSettled(panel) {
     check(/white-space:\s*pre-wrap/.test(lineStyle) && /line-height:\s*18px/.test(lineStyle), "Multiline errors and file paths have readable spacing");
 
     /*
+     * Компактная раскладка панели. Мок разметки не видит стилей, поэтому всё,
+     * что решает CSS - прокрутка, перенос рядов, узкий режим, - читается из
+     * самого файла. Раньше панель имела две прокрутки одновременно: своя у
+     * списка (max-height: 480px) и общая у корня (min-height: 100vh), а ряд
+     * кнопок без flex-wrap просто обрезался на узкой панели.
+     */
+    const markup = fs.readFileSync(path.join(__dirname, "../premiere/com.pard.defender.uxp/index.html"), "utf8");
+    function cssRule(selector) {
+        const m = css.match(new RegExp(selector.replace(/[.]/g, "\\.") + "\\s*\\{([^}]*)\\}"));
+        return m ? m[1] : "";
+    }
+    check(/height:\s*100%/.test(cssRule(".panel-root")) && /overflow:\s*hidden/.test(cssRule(".panel-root")),
+        "Panel root is the whole panel, so the page itself never scrolls");
+    check(/overflow-y:\s*auto/.test(cssRule(".items-list, .duplicates-list, .order-tree")),
+        "The list is the one scrolling area");
+    check(!/max-height:\s*\d+px/.test(css), "No fixed list height is left to cut the panel in half");
+    check(/flex-wrap:\s*wrap/.test(cssRule(".titlebar")) && /flex-wrap:\s*wrap/.test(cssRule(".footbar-group")),
+        "Button rows wrap instead of being clipped on a narrow panel");
+    check(/flex-shrink:\s*0/.test(cssRule(".footbar")), "Footer cannot be squeezed out by a long list");
+    check(markup.indexOf("id=\"btn-protect\"") > markup.indexOf("id=\"items-list\""),
+        "The main action lives below the scrolled list, in the pinned footer");
+    const narrowCols = css.match(/\.is-narrow\s+\.col-bin[\s\S]{0,240}?\{([^}]*)\}/);
+    check(narrowCols && /display:\s*none/.test(narrowCols[1]), "Narrow panel drops the folder and status columns");
+    check(!/\.is-narrow[^{]*\{[^}]*display:[^;]*!important/.test(css), "Narrow rules never fight the hidden attribute");
+    /*
+     * Живая панель Premiere показала то, чего не видно ни в моке разметки, ни
+     * в браузере: UXP рисует <button> собственным виджетом и перекрывает
+     * авторские background, border и padding, а встроенный <svg> не рисует
+     * вовсе - кнопки вышли пустыми кружками. Поэтому шапка, вкладки и
+     * заголовки таблицы - div, иконки - знаки шрифта, а button остался там,
+     * где нужно состояние disabled.
+     */
+    const markupBody = markup.replace(/<!--[\s\S]*?-->/g, "");
+    check(!/<svg/.test(markupBody), "No inline SVG: the Premiere panel does not render it");
+    check(/<div class="tab-btn/.test(markup) && !/<button[^>]*class="[^"]*tab-btn/.test(markup),
+        "Tabs are not buttons, so UXP cannot paint them as grey pills");
+    check(/<div class="col col-name"/.test(markup) && /<div id="btn-details"/.test(markup),
+        "Column headers and the project name are not buttons either");
+    check(/<button[^>]*id="btn-protect"/.test(markup) && /<button[^>]*id="btn-apply-bins"[^>]*disabled/.test(markup),
+        "Real actions stay buttons, because disabled has to work");
+    const menuBlock = markup.slice(markup.indexOf("id=\"menu-more\""), markup.indexOf("id=\"menu-more\"") + 700);
+    check(/id="btn-sort-unused"/.test(menuBlock) && /id="btn-relink-ae"/.test(menuBlock),
+        "Rare actions sit in the dots menu, not in the footer");
+
+    /* Подвал показывает действие активной вкладки, а меню «…» не остаётся
+     * открытым поверх другой вкладки. */
+    p = launch({ quiet: true });
+    check(p.elements["menu-more"].hidden === true && p.elements["proj-details"].hidden === true,
+        "Rare actions and project details start folded");
+    await p.elements["btn-details"].click();
+    check(p.elements["proj-details"].hidden === false, "The project name unfolds the workspace path and GUID");
+    await p.elements["btn-more"].click();
+    check(p.elements["menu-more"].hidden === false, "The dots button opens the rare actions");
+    await p.elements["btn-more"].click();
+    check(p.elements["menu-more"].hidden === true, "The same button closes them");
+    await p.elements["btn-more"].click();
+    await p.elements["tabs"].click({ getAttribute: () => "duplicates" });
+    check(p.elements["foot-duplicates"].hidden === false && p.elements["foot-protect"].hidden === true,
+        "Switching tab swaps the action in the pinned footer");
+    check(p.elements["menu-more"].hidden === true, "An open menu does not survive a tab switch");
+
+    /*
      * Небезопасная рабочая папка. Ни одна кнопка, которая пишет файлы, не
      * должна ничего сделать: иначе Рабочий стол или «Загрузки» превратятся в
      * дерево ассетов с собственной папкой метаданных.
@@ -270,8 +394,8 @@ async function layoutSettled(panel) {
     check(p.elements["proj-status"].textContent === "ПРОВЕРЬТЕ ПАПКУ", "Status badge names the problem");
     check(p.elements["btn-protect"].disabled === true && p.elements["btn-sort-unused"].disabled === true &&
         p.elements["btn-scan-duplicates"].disabled === true, "Every writing action is disabled");
-    check(!p.elements["items-list"].children.some(el => String(el.className || "").includes("media-item-card")),
-        "No media card is listed for an unsafe workspace");
+    check(!p.elements["items-list"].children.some(el => String(el.className || "").includes("media-row")),
+        "No media row is listed for an unsafe workspace");
 
     await p.elements["btn-protect"].click(); await finish(p);
     p.api.protectExternalMedia();
@@ -339,6 +463,11 @@ async function layoutSettled(panel) {
     check(p.calls.audits.some(o => o && o.timelineOnly === false), "The layout plan asks for a full project audit");
     check(p.api.state.binPlan && p.api.state.binPlan.stats.moving === 3, "The plan covers the sequence, its clip and the forgotten file");
     check(p.elements["btn-apply-bins"].disabled === false, "A plan with moves enables the layout button");
+    const scanWithPlan = p.api.scanDuplicates();
+    check(p.elements["btn-apply-bins"].disabled, "Layout waits for a duplicate scan");
+    await scanWithPlan;
+    check(!p.elements["btn-apply-bins"].disabled && !p.api.state.duplicateScanning,
+        "Existing plan is actionable after the duplicate scan, including inaccessible paths");
     const preview = JSON.stringify(p.elements["order-tree"].children);
     check(preview.includes("Timeline") && preview.includes("VIDEO"), "The preview names the target bins before anything moves");
     check(preview.includes("UNUSED"), "The forgotten file is shown heading for UNUSED");

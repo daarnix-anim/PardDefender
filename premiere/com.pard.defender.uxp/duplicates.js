@@ -103,14 +103,20 @@ var PardPremiereDuplicates = (function () {
         });
     }
 
-    async function readSize(file) {
+    async function readSize(file, engine) {
+        // Native UXP returns a Promise and can ignore a Node-style callback.
+        // Use the same bounded I/O as hashing, including for the size prefilter.
+        if (engine && typeof engine.io === "function") {
+            return (await engine.io("stat", [nativePath(file.path)])).size;
+        }
         if (!fs) return file.size;
         var statFn = fs.lstat || fs.stat;
         if (typeof statFn === "function") {
             var stat = await new Promise(function (resolve, reject) {
-                statFn.call(fs, nativePath(file.path), function (err, result) {
+                var pending = statFn.call(fs, nativePath(file.path), function (err, result) {
                     if (err) reject(err); else resolve(result);
                 });
+                if (pending && typeof pending.then === "function") pending.then(resolve, reject);
             });
             return stat.size;
         }
@@ -158,13 +164,14 @@ var PardPremiereDuplicates = (function () {
             var sizes = Object.create(null), projectSizes = Object.create(null), unknownSize = false;
             for (var i = 0; i < all.length; i++) {
                 try {
-                    all[i].size = await readSize(all[i]);
+                    all[i].size = await readSize(all[i], copyEngine);
                     if (typeof all[i].size !== "number") unknownSize = true;
                     else {
                         sizes[all[i].size] = (sizes[all[i].size] || 0) + 1;
                         if (all[i].references.length) projectSizes[all[i].size] = true;
                     }
                 } catch (eStat) {
+                    if (eStat.code === "IO_TIMEOUT") throw eStat;
                     all[i].unreadable = true;
                     errors.push({ path: all[i].path, code: "STAT_ERROR", message: eStat.message });
                 }
@@ -181,7 +188,10 @@ var PardPremiereDuplicates = (function () {
                     var digest = await hashFile(copyEngine, file.path);
                     if (!byHash[digest]) byHash[digest] = [];
                     byHash[digest].push(file);
-                } catch (eHash) { errors.push({ path: file.path, code: "HASH_ERROR", message: eHash.message }); }
+                } catch (eHash) {
+                    if (eHash.code === "IO_TIMEOUT") throw eHash;
+                    errors.push({ path: file.path, code: "HASH_ERROR", message: eHash.message });
+                }
             }
             var groups = [], reclaimable = 0;
             Object.keys(byHash).forEach(function (digest) {
@@ -209,7 +219,7 @@ var PardPremiereDuplicates = (function () {
             });
             return { ok: true, duplicateGroups: groups, reclaimableBytes: reclaimable, errors: errors };
         }
-        scan().then(onDone, function (err) { onDone({ ok: false, duplicateGroups: [], errors: [{ code: "SCAN_FAILED", message: err.message }] }); });
+        scan().then(onDone, function (err) { onDone({ ok: false, duplicateGroups: [], errors: [{ code: err.code || "SCAN_FAILED", message: err.message }] }); });
     };
 
     /* ---------------------------------------------------- consolidation */

@@ -47,7 +47,7 @@ if (fs.existsSync(path.join(ROOT, 'docs'))) {
 }
 
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'premiere', 'com.pard.defender.uxp', 'manifest.json'), 'utf8'));
-const VERSION = manifest.version || '2.4.0';
+const VERSION = manifest.version || '2.4.1';
 
 function createArchive(source, destination) {
   const temporary = destination + '.' + process.pid + '.tmp';

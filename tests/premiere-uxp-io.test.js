@@ -73,6 +73,30 @@ function uxpFs(errorStyle) {
     engine.setFs(mock); engine.setUxp({}); engine.setCrypto(null);
     const src = file("Диктор.wav", Buffer.alloc(700000, 139));
     const dst = path.join(ws, "03_audio", "voice", "Диктор.wav");
+    const duplicates = require("../premiere/com.pard.defender.uxp/duplicates");
+    async function scanWithTimeout(host) {
+        duplicates.setFs(host);
+        engine.setFs(host);
+        const items = [1, 2].map(id => ({ id, classification: "clip", path: src }));
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("Duplicate scan never completed")), 3000);
+            duplicates.scanDuplicates(ws, items, engine, { onDone(result) {
+                clearTimeout(timer);
+                resolve(result);
+            } });
+        });
+    }
+    const found = await scanWithTimeout(mock);
+    check(found.ok && found.duplicateGroups.length === 1 && found.duplicateGroups[0].size === 700000,
+        "Promise-only UXP lstat completes the duplicate scan and uses the actual size");
+    const inaccessible = await scanWithTimeout({ lstat: async () => { throw new Error("permission denied"); } });
+    check(inaccessible.errors[0].code === "STAT_ERROR" && !inaccessible.duplicateGroups.length,
+        "Rejected lstat marks the file unreadable and finishes the scan");
+    engine.setIoTimeout(30);
+    const stalled = await scanWithTimeout({ lstat: () => new Promise(() => {}) });
+    check(!stalled.ok && stalled.errors[0].code === "IO_TIMEOUT", "A stuck lstat releases the duplicate scan");
+    engine.setIoTimeout(30000);
+    engine.setFs(mock);
     let res = await queue([task(src, dst)]);
     check(res.ok, JSON.stringify(res));
     check(fs.readFileSync(src).equals(fs.readFileSync(dst)), "All bytes survive chunk boundaries and partial writes");
